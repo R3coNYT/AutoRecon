@@ -2,15 +2,19 @@
 
 ⚡ **Automated reconnaissance & lightweight pentest audit tool**
 
-AutoRecon is an interactive reconnaissance framework designed to perform fast infrastructure analysis, service fingerprinting and CVE correlation.
+AutoRecon performs fast infrastructure analysis, service fingerprinting and CVE correlation. One automated pipeline combines network scanning, web probing, vulnerability lookup and reporting.
 
-The tool provides an automated pipeline combining network scanning, web probing, vulnerability lookup and reporting.
+Use it **in a terminal (CLI)**, **in a desktop app**, or both.
+
+- [CLI or desktop app?](#-cli-or-desktop-app)
+- [Installation](#-installation)
+- [Run AutoRecon](#-run-autorecon)
+- [Update](#-update)
+- [Uninstall](#-uninstall)
 
 ---
 
 # 🔎 Features
-
-AutoRecon includes:
 
 - IP / Domain / CIDR target support
 - Subdomain enumeration
@@ -24,76 +28,233 @@ AutoRecon includes:
 - Risk scoring
 - JSON & PDF reporting
 - Plugin system
-- Interactive CLI console
 - Results browser
+- Interactive console (CLI) and desktop app
+
+---
+
+# 🧭 CLI or desktop app?
+
+Both run the same scans and make the same reports. Only the way you use them changes.
+
+| | CLI | Desktop app |
+|------|------|------|
+| **Interface** | Menus in a terminal | A window with live progress, results, plugins, settings and tools |
+| **Systems** | Windows, Linux, macOS | Windows, Linux (64-bit) |
+| **Download** | One command | An installer, a `.deb` or an AppImage |
+| **Needs first** | Git, and Python 3.10 or later | Nothing: it brings its own Python if needed |
+| **Scanning tools** | The script installs them all | You choose them in the **Tools** screen |
+| **Good for** | Servers, SSH, terminal users | A desktop computer |
+
+## One shared engine
+
+The CLI and the app are two interfaces for **one engine**, the `core/` folder. It is installed only once per computer:
+
+```
+   CLI (terminal)          Desktop app (window)
+          │                         │
+          └────────────┬────────────┘
+                       ▼
+             Shared AutoRecon engine
+   core/ · plugins/ · results/ · .env (settings)
+```
+
+| System | Folder of the engine |
+|------|------|
+| Windows | `C:\Tools\AutoRecon` |
+| Linux | `/opt/autorecon` |
+| macOS (CLI only) | `~/Tools/AutoRecon` |
+
+You can install **only the CLI, only the app, or both, in any order**:
+
+- **The engine is never installed twice.** The second one you install uses the engine that is already there. It only updates it if it is older, and never replaces it with an older one.
+- **Everything is shared.** A scan made in the CLI appears in the app, and the other way round. So do settings and plugins.
+- **Your files are kept.** An update never touches your results, your `.env`, `personalize_pdf/` or the plugins you added.
+- **Each one works without the other.** Removing one leaves the other working, see [Uninstall](#-uninstall).
 
 ---
 
 # 🚀 Installation
 
-AutoRecon exists as a **CLI** and as a **desktop app**. Install one or both: they share the same engine, settings and results, in `C:\Tools\AutoRecon` on Windows and `/opt/autorecon` on Linux. The second one you install reuses the engine that is already there, and only updates it if it is older.
+## Install the desktop app
 
-## Desktop app (Windows, Linux)
-
-Download it from the [releases page](https://github.com/R3coNYT/AutoRecon/releases):
+Download the file for your system from the [releases page](https://github.com/R3coNYT/AutoRecon/releases):
 
 | System | File |
 |------|------|
-| Windows 10/11, 64-bit | `AutoRecon_<version>_x64-setup.exe` |
-| Ubuntu 22.04+, Debian 12+, Kali, 64-bit | `AutoRecon_<version>_amd64.deb` |
-| Other 64-bit Linux | `AutoRecon_<version>_amd64.AppImage` |
+| Windows 10/11 | `AutoRecon_<version>_x64-setup.exe` |
+| Ubuntu 22.04+, Debian 12+, Kali | `AutoRecon_<version>_amd64.deb` |
+| Other Linux | `AutoRecon_<version>_amd64.AppImage` |
 
-On the first launch, the app installs the engine if there is none, with its own Python if the computer has no suitable one. The **Tools** screen then installs the scanning tools you choose. Only Nmap is required.
+**Windows:** open the installer. Windows shows a SmartScreen warning because it is not signed: check the file with the `SHA256SUMS` of the release, then choose **More info** and **Run anyway**. The installer lets you choose the folder of the app. The engine always goes to `C:\Tools\AutoRecon`.
 
-- Windows shows a SmartScreen warning because the installer is not signed. Each release has a `SHA256SUMS` file to check what you downloaded.
-- On Linux, the app asks for your password to create `/opt/autorecon` and to install system packages.
-- Uninstalling the app never deletes your results. The engine stays while the CLI uses it.
+**Ubuntu, Debian, Kali:**
 
-## CLI
+```bash
+sudo apt install ./AutoRecon_*_amd64.deb
+```
 
-### Linux/MacOs
+**Other Linux:**
+
+```bash
+chmod +x AutoRecon_*_amd64.AppImage
+./AutoRecon_*_amd64.AppImage
+```
+
+On the first launch:
+
+1. The app looks for the engine. If there is none, or if it is too old, it offers to install or update it. This takes a few minutes and needs an internet connection. On Linux, it asks for your password to create `/opt/autorecon`.
+2. Open the **Tools** screen to install the scanning tools you want. Only **Nmap** is required.
+
+## Install the CLI
+
+### Windows
+
+Install [Git](https://git-scm.com/download/win) and [Python](https://www.python.org/downloads/) first. Then, in PowerShell **as Administrator**:
+
+```powershell
+powershell -ExecutionPolicy Bypass -Command "iwr https://raw.githubusercontent.com/R3coNYT/AutoRecon/main/install.ps1 -UseBasicParsing | iex"
+```
+
+### Linux / macOS
+
+On macOS, install [Homebrew](https://brew.sh) first.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/R3coNYT/AutoRecon/main/AutoRecon.sh | bash
 ```
 
+## Install both
 
-### Windows
-
-```bash
-powershell -ExecutionPolicy Bypass -Command "iwr https://raw.githubusercontent.com/R3coNYT/AutoRecon/main/install.ps1 -UseBasicParsing | iex"
-```
-
-# ▶️ Run the Tool
-
-## Linux/MacOs
-
-```bash
-Autorecon
-```
-
-## Windows
-
-### --PowerShell/CMD as Administrator
-
-```bash
-C:\Tools\AutoRecon\AutoRecon.bat
-```
-
-This will launch the interactive AutoRecon console.
+Follow the two sections above, in the order you like. There is nothing else to set up.
 
 ---
 
-# 🖥 AutoRecon Console
+# 💻 Run AutoRecon
 
-When launched, AutoRecon displays a console menu:
+| | CLI | Desktop app |
+|------|------|------|
+| **Windows** | `C:\Tools\AutoRecon\AutoRecon.bat`, in a terminal as Administrator | **AutoRecon** in the Start menu |
+| **Linux** | `AutoRecon` | **AutoRecon** in the applications menu, or the AppImage file |
+| **macOS** | `AutoRecon` | Not available |
+
+---
+
+# 🔄 Update
+
+The engine cannot be updated while a scan is running.
+
+**Desktop app:** download the new version from the [releases page](https://github.com/R3coNYT/AutoRecon/releases) and install it over the old one. If it needs a newer engine, it offers to update it.
+
+**CLI:** this updates the engine, so the app gets it too.
+
+```powershell
+# Windows
+powershell -ExecutionPolicy Bypass -File C:\Tools\AutoRecon\update.ps1
+```
+
+```bash
+# Linux
+bash /opt/autorecon/update.sh
+
+# macOS
+bash ~/Tools/AutoRecon/update.sh
+```
+
+---
+
+# 🧹 Uninstall
+
+⚠️ The CLI and the app share one folder. **Do not delete it if you keep one of them.**
+
+| You want to remove | Follow |
+|------|------|
+| The app, and keep the CLI | [Remove the desktop app](#remove-the-desktop-app) |
+| The CLI, and keep the app | [Remove the CLI](#remove-the-cli) |
+| Everything | [Remove the desktop app](#remove-the-desktop-app), then [Remove the engine](#remove-the-engine) |
+
+## Remove the desktop app
+
+- **Windows:** Settings → Apps → **AutoRecon** → Uninstall. If the CLI does not use the engine, the uninstaller offers to remove it too. Your results, settings and added plugins stay in `C:\Tools\AutoRecon`.
+- **Ubuntu, Debian, Kali:** `sudo apt remove auto-recon`. The engine stays in `/opt/autorecon`.
+- **AppImage:** delete the file. The engine stays in `/opt/autorecon`.
+
+## Remove the CLI
+
+This removes the command and tells the engine that only the app uses it. The engine and your results stay.
+
+```powershell
+# Windows
+cd C:\Tools\AutoRecon
+.\autorecon_env\Scripts\python.exe -m core.install leave --program cli
+Remove-Item AutoRecon.bat
+```
+
+```bash
+# Linux
+cd /opt/autorecon
+autorecon_env/bin/python3 -m core.install leave --program cli
+sudo rm -f /usr/local/bin/AutoRecon
+```
+
+If you do not have the app, go to the next section instead.
+
+## Remove the engine
+
+⚠️ **This deletes your scan results, settings and plugins for good**, and neither the CLI nor the app works without it. Copy the `results` folder somewhere else first if you want to keep it.
+
+### Windows
+
+In PowerShell as Administrator:
+
+```powershell
+Remove-Item "C:\Tools\AutoRecon" -Recurse -Force
+Remove-Item "C:\Tools\bin\httpx.exe" -Force
+Remove-Item "C:\Tools\bin\nuclei.exe" -Force
+Remove-Item "C:\Tools\bin\sslscan.exe" -Force
+Remove-Item "C:\Tools\bin\masscan.exe" -Force
+Remove-Item "C:\Tools\bin\libcrypto-1_1.dll" -Force
+Remove-Item "C:\Tools\bin\libssl-1_1.dll" -Force
+Remove-Item "C:\Tools\bin\pcre.dll" -Force
+Remove-Item "C:\Tools\bin\masscan-ng.ilk" -Force
+Remove-Item "C:\Tools\bin\masscan-ng.pdb" -Force
+```
+
+The files in `C:\Tools\bin` come from the CLI script: an error about a missing file there is harmless.
+
+### Linux
+
+```bash
+sudo rm -f /usr/local/bin/AutoRecon /usr/local/bin/httpx /usr/local/bin/nuclei
+sudo rm -rf /opt/autorecon
+rm -rf ~/nuclei-templates
+```
+
+### macOS
+
+```bash
+rm -f ~/.local/bin/AutoRecon ~/.local/bin/httpx ~/.local/bin/nuclei
+rm -rf ~/Tools/AutoRecon
+rm -rf ~/nuclei-templates
+```
+
+Programs installed on the system, such as Nmap, Go or the packages of `apt` and `brew`, stay.
+
+---
+
+# 🖥 AutoRecon Console (CLI)
+
+When launched, the CLI displays a menu:
 
 ```
 Recon on a target
 Recon Results
 Plugins
+Config
 Exit
 ```
+
+The app has the same functions, as screens: **New scan**, **Results**, **Plugins**, **Settings** and **Tools**.
 
 ---
 
@@ -332,8 +493,10 @@ Example included plugins:
 ```
 User
  │
- ▼
-AutoRecon Console
+ ├── CLI (AutoRecon.py) ──────┐
+ └── Desktop app (app/) ──────┤
+                              ▼
+AutoRecon engine (core/, one per computer)
  │
  ├── Recon Engine
  │     ├── Host discovery
@@ -362,66 +525,7 @@ AutoRecon Console
 - NVD API
 - Rich (CLI interface)
 - Questionary (interactive prompts)
-
----
-
-# 🚀 Uninstall
-
-## Desktop app
-
-Remove it like any other program. On Windows, the uninstaller offers to remove the engine too when the CLI does not use it, and keeps your results.
-
-## CLI, when you keep the desktop app
-
-They share the same folder, so do **not** delete it. Tell the engine that the CLI is gone, then remove the command:
-
-```bash
-# Linux
-cd /opt/autorecon && autorecon_env/bin/python3 -m core.install leave --program cli && sudo rm -f /usr/local/bin/AutoRecon
-```
-
-```powershell
-# Windows
-cd C:\Tools\AutoRecon; .\autorecon_env\Scripts\python.exe -m core.install leave --program cli; Remove-Item AutoRecon.bat
-```
-
-## Everything
-
-⚠️ These commands also delete your scan results, your settings and the engine of the desktop app. Save `results/` first if you want to keep it.
-
-### Linux
-
-```bash
-sudo rm -f /usr/local/bin/AutoRecon
-sudo rm -f /usr/local/bin/httpx
-sudo rm -f /usr/local/bin/nuclei
-sudo rm -rf /opt/autorecon
-rm -rf ~/nuclei-templates
-```
-
-### MacOs
-
-```bash
-rm -f ~/.local/bin/AutoRecon
-rm -f ~/.local/bin/httpx
-rm -f ~/.local/bin/nuclei
-rm -rf ~/Tools/AutoRecon
-rm -rf ~/nuclei-templates
-```
-
-### Windows
-
-```bash
-Remove-Item "C:\Tools\AutoRecon" -Recurse -Force
-Remove-Item "C:\Tools\bin\httpx.exe" -Force
-Remove-Item "C:\Tools\bin\nuclei.exe" -Force
-Remove-Item "C:\Tools\bin\masscan.exe" -Force
-Remove-Item "C:\Tools\bin\libcrypto-1_1.dll" -Force
-Remove-Item "C:\Tools\bin\libssl-1_1.dll" -Force
-Remove-Item "C:\Tools\bin\pcre.dll" -Force
-Remove-Item "C:\Tools\bin\masscan-ng.ilk" -Force
-Remove-Item "C:\Tools\bin\masscan-ng.pdb" -Force
-```
+- Tauri, Rust and React (desktop app)
 
 ---
 
@@ -451,3 +555,9 @@ This tool is intended for:
 - Red team training labs
 
 ⚠️ **Do not use this tool against systems without proper authorization.**
+
+---
+
+# 📄 License
+
+AutoRecon is released under the [MIT License](LICENSE). The scanning tools it uses, such as Nmap, have their own licenses.

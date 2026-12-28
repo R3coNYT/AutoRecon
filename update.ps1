@@ -199,7 +199,7 @@ function Update-Code {
     # Root-level code files
     $rootFiles = @(
         "AutoRecon.py", "main.py",
-        "requirements.txt", "requirements-optional.txt", "README.md",
+        "requirements.txt", "requirements-optional.txt", "README.md", "LICENSE",
         "AutoRecon.sh", "install.ps1",
         "update.ps1", "update.sh",
         ".env.example"

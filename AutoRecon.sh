@@ -343,7 +343,7 @@ clone_or_update_repo() {
 
     log "Updating AutoRecon"
     local path
-    for path in AutoRecon.py main.py requirements.txt requirements-optional.txt README.md AutoRecon.sh \
+    for path in AutoRecon.py main.py requirements.txt requirements-optional.txt README.md LICENSE AutoRecon.sh \
                 install.ps1 update.ps1 update.sh .env.example core wordlists plugins/mapping plugins/ping; do
         if [ -n "$(git -C "$INSTALL_DIR" ls-tree origin/main -- "$path")" ]; then
             git -C "$INSTALL_DIR" checkout -q origin/main -- "$path"

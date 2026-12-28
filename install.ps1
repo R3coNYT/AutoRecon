@@ -180,7 +180,7 @@ function Install-Engine {
 
     Write-Info "Updating AutoRecon"
     foreach ($path in @(
-        "AutoRecon.py", "main.py", "requirements.txt", "requirements-optional.txt", "README.md", "AutoRecon.sh",
+        "AutoRecon.py", "main.py", "requirements.txt", "requirements-optional.txt", "README.md", "LICENSE", "AutoRecon.sh",
         "install.ps1", "update.ps1", "update.sh", ".env.example", "core", "wordlists", "plugins/mapping", "plugins/ping"
     )) {
         if (git -C $InstallDir ls-tree origin/main -- $path) {

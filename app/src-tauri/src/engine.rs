@@ -213,6 +213,7 @@ impl Engine {
             "requirements.txt",
             "requirements-optional.txt",
             "README.md",
+            "LICENSE",
             ".env.example",
             "AutoRecon.sh",
             "install.ps1",

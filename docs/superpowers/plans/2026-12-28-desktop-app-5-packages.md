@@ -40,8 +40,9 @@
 
 ## Notes pour la suite
 
-- **Jamais exécuté :** le workflow GitHub, donc tout Linux (`.deb`, AppImage, `pkexec`, masscan) et le téléchargement du Python autonome. Le workflow les vérifie, sauf `pkexec` et masscan.
+- **Vérifié par GitHub (Windows et Linux) :** installation du moteur avec le Python autonome, installeur Windows et `.deb`. L'AppImage est fabriquée, pas ouverte.
+- **Jamais exécuté :** `pkexec` et masscan sous Linux.
 - **« Restart as administrator »** : le bouton s'affiche au bon moment, mais la demande de Windows n'a pas été acceptée en test.
-- **Avant la première release :** choisir une licence, fusionner dans `main`, puis pousser le tag `app-v0.1.0`. L'app ne peut pas installer le moteur tant que cette release n'est pas publiée.
+- **Avant la première release :** pousser le tag `app-v0.1.0`. L'app ne peut pas installer le moteur tant que cette release n'est pas publiée.
 - **`update.ps1` et `update.sh`** gardent `--upgrade` : l'utilisateur a demandé une mise à jour, les paquets Python suivent. Les scripts d'installation, eux, ne réinstallent rien.
 - Les scripts vérifient qu'aucun scan ne tourne avant de commencer, mais ne tiennent pas le verrou pendant l'échange git.

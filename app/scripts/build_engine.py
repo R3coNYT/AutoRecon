@@ -13,7 +13,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 CONTENT = [
-    "AutoRecon.py", "main.py", "requirements.txt", "requirements-optional.txt", "README.md", ".env.example",
+    "AutoRecon.py", "main.py", "requirements.txt", "requirements-optional.txt", "README.md", "LICENSE", ".env.example",
     "AutoRecon.sh", "install.ps1", "update.ps1", "update.sh", "core", "plugins", "personalize_pdf", "wordlists",
 ]
 

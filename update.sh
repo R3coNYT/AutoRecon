@@ -204,7 +204,7 @@ update_code() {
     log "Update available  ($old_short → $new_short) — applying..."
 
     # ── Root-level code files ─────────────────────────────────────────────────
-    local root_files=("AutoRecon.py" "main.py" "requirements.txt" "requirements-optional.txt" "README.md"
+    local root_files=("AutoRecon.py" "main.py" "requirements.txt" "requirements-optional.txt" "README.md" "LICENSE"
                       "AutoRecon.sh" "install.ps1" "update.ps1" "update.sh"
                       ".env.example")
     for f in "${root_files[@]}"; do

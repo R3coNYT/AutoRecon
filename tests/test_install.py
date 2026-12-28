@@ -196,7 +196,7 @@ def test_the_archive_is_complete_and_reproducible(tmp_path):
     import tarfile
     with tarfile.open(next((tmp_path / "a").iterdir())) as archive:
         names = archive.getnames()
-    assert {"core/VERSION", "core/app_bridge.py", "requirements.txt", "personalize_pdf/logo.png"} <= set(names)
+    assert {"LICENSE", "core/VERSION", "core/app_bridge.py", "requirements.txt", "personalize_pdf/logo.png"} <= set(names)
     assert not [name for name in names if name.startswith(("app/", "tests/", "results/")) or name == ".env"]
 
 
