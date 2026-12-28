@@ -92,9 +92,16 @@ def wait_for(path, timeout=20):
     return [int(pid) for pid in path.read_text().split()]
 
 
+def is_running(pid):
+    try:
+        return psutil.Process(pid).status() != psutil.STATUS_ZOMBIE
+    except psutil.NoSuchProcess:
+        return False
+
+
 def assert_gone(pids):
     deadline = time.time() + 5
-    while alive := [p for p in pids if psutil.pid_exists(p) and psutil.Process(p).status() != "zombie"]:
+    while alive := [p for p in pids if is_running(p)]:
         assert time.time() < deadline, f"still running: {alive}"
         time.sleep(0.05)
 

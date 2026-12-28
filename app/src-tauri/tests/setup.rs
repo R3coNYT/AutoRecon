@@ -111,8 +111,7 @@ fn a_silent_server_does_not_block_the_stop_button() {
 #[ignore]
 fn installs_everything_on_an_empty_computer() {
     let data = archive(&std::fs::read(Path::new(REPO).join("requirements.txt")).unwrap());
-    let sources = sources(serve(data.clone(), false), hex(&Sha256::digest(&data)));
-    std::env::set_var("PATH", ""); // hides the Python of this computer
+    let sources = Sources { system_python: false, ..sources(serve(data.clone(), false), hex(&Sha256::digest(&data))) };
     let folder = tempfile::tempdir().unwrap();
     let engine = Engine { root: folder.path().join("AutoRecon") };
     let show = |event| println!("{event:?}");

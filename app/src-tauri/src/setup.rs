@@ -41,6 +41,8 @@ pub struct Sources {
     /// None in a build that was not made for a release
     pub engine: Option<Download>,
     pub python: Download,
+    /// Use the Python of the computer when it has a suitable one, before downloading it
+    pub system_python: bool,
 }
 
 impl Sources {
@@ -61,6 +63,7 @@ impl Sources {
                 ),
                 sha256: python_sha256.into(),
             },
+            system_python: true,
         }
     }
 }
@@ -231,7 +234,8 @@ impl Setup {
         let own = engine.root.join("python");
         let own_python = own.join(if cfg!(windows) { "python.exe" } else { "bin/python3" });
         let known = [vec![engine.env_python().into_os_string()], vec![own_python.clone().into_os_string()]];
-        for (index, candidate) in known.into_iter().chain(system_pythons()).enumerate() {
+        let system = if sources.system_python { system_pythons() } else { Vec::new() };
+        for (index, candidate) in known.into_iter().chain(system).enumerate() {
             self.check()?;
             // Only the environment of the engine may be one
             if let Some(python) = usable(&candidate, index == 0) {
