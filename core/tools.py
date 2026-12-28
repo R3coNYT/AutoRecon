@@ -31,6 +31,7 @@ class Download:
     url: str
     sha256: str
     size: int  # MB, shown before installing
+    executable: str = ""  # its name in the archive, when it is not the one of the command
     kind = "download"
 
 
@@ -133,9 +134,9 @@ CATALOGUE = [
                            "c59b51d15b5965f27db4c5bbd21793ad6b492c8c751836ba8bd43829d791146e", 33),
          linux=Apt("nmap")),
     Tool("masscan", "Fast port discovery", ("masscan",), ("--version",), pattern=r"version (\S+)",
-         linux=Apt("masscan", capabilities=True),
-         manual="Download masscan-ng_win.zip from github.com/bi-zone/masscan-ng, then copy its files to C:\\Tools\\bin "
-                "and rename masscan-ng.exe to masscan.exe." if WINDOWS else ""),
+         windows=Download(_GITHUB + "bi-zone/masscan-ng/releases/download/v1.3.2/masscan-ng_win.zip",
+                          "744f174dec481fe07c510ef3a14a41ba27455b42f74fc32ac18a23c41dfe5bbd", 3, "masscan-ng.exe"),
+         linux=Apt("masscan", capabilities=True)),
     Tool("httpx", "Web service detection", version=("-version", "-duc"), pattern=r"Current Version: " + _NUMBER,
          strict=True, find=find_httpx,
          windows=Download(_PD + "httpx/releases/download/v1.9.0/httpx_1.9.0_windows_amd64.zip",
@@ -288,21 +289,21 @@ def install(name: str, log) -> None:
             if isinstance(way, Installer):
                 _run_installer(file, log)
             else:
-                _place(file, tool.commands[0] if tool.commands else tool.name.lower(), log)
+                _place(file, tool.commands[0] if tool.commands else tool.name.lower(), log, way.executable)
     elif isinstance(way, Pip):
         with tempfile.TemporaryDirectory() as folder:
             file = Path(folder) / "requirements.txt"
             file.write_text("\n".join(way.requirements), encoding="utf-8")
-            _call([sys.executable, "-m", "pip", "install", "--disable-pip-version-check", "--no-deps",
+            run_logged([sys.executable, "-m", "pip", "install", "--disable-pip-version-check", "--no-deps",
                    "--require-hashes", "-r", str(file)], log)
     elif isinstance(way, Chromium):
-        _call([sys.executable, "-m", "playwright", "install", "chromium"], log)
+        run_logged([sys.executable, "-m", "playwright", "install", "chromium"], log)
     elif isinstance(way, Apt):
         script = f"apt-get install -y {way.package}"
         if way.capabilities:
             script += (' && setcap cap_net_raw,cap_net_admin,cap_net_bind_service+eip '
                        f'"$(command -v {way.package})"')
-        _call(["pkexec", "sh", "-c", script], log)
+        run_logged(["pkexec", "sh", "-c", script], log)
     elif isinstance(way, Git):
         _clone(way, log)
     log(f"Checking {tool.name}")
@@ -333,9 +334,10 @@ def _download(way: Download, folder: Path, log) -> Path:
     return file
 
 
-def _place(file: Path, command: str, log):
+def _place(file: Path, command: str, log, inside=""):
     """Take the executable, and the libraries next to it, out of the archive."""
     executable = command + (".exe" if WINDOWS else "")
+    inside = inside or executable
     staged = file.parent / "files"
     staged.mkdir()
     if file.name.endswith((".zip", ".tar.gz")):
@@ -347,13 +349,13 @@ def _place(file: Path, command: str, log):
                 members = {i.name: lambda i=i: archive.extractfile(i) for i in archive.getmembers() if i.isfile()}
             for name, read in members.items():
                 base = re.split(r"[\\/]", name)[-1]  # never a path of the archive
-                if base == executable or base.lower().endswith(".dll"):
-                    with read() as source, open(staged / base, "wb") as target:
+                if base == inside or base.lower().endswith(".dll"):
+                    with read() as source, open(staged / (executable if base == inside else base), "wb") as target:
                         shutil.copyfileobj(source, target)
     else:
         file.rename(staged / executable)
     if not (staged / executable).exists():
-        raise InstallError(f"{executable} was not found in the archive.")
+        raise InstallError(f"{inside} was not found in the archive.")
     (staged / executable).chmod(0o755)
     try:
         for item in staged.iterdir():
@@ -366,7 +368,7 @@ def _place(file: Path, command: str, log):
 def _run_installer(file: Path, log):
     log("Follow the steps of the installer that just opened")
     # The path goes through the environment: nothing to quote
-    code = _call(["powershell", "-NoProfile", "-NonInteractive", "-Command",
+    code = run_logged(["powershell", "-NoProfile", "-NonInteractive", "-Command",
                   "try { exit (Start-Process -FilePath $env:AUTORECON_SETUP -Verb RunAs -Wait -PassThru).ExitCode } "
                   "catch { exit 1223 }"],
                  log, env={**os.environ, "AUTORECON_SETUP": str(file)}, check=False)
@@ -380,21 +382,25 @@ def _clone(way: Git, log):
         raise InstallError(f"{target} exists but is incomplete. Remove it, then try again.")
     with tempfile.TemporaryDirectory(prefix=".install-", dir=ROOT, ignore_cleanup_errors=True) as folder:
         copy = Path(folder) / way.folder
-        _call(["git", "clone", "--no-checkout", way.url, str(copy)], log)
-        _call(["git", "-C", str(copy), "checkout", "--detach", way.commit], log)
+        run_logged(["git", "clone", "--no-checkout", way.url, str(copy)], log)
+        run_logged(["git", "-C", str(copy), "checkout", "--detach", way.commit], log)
         copy.rename(target)
 
 
-def _call(command: list, log, env=None, check=True) -> int:
+def run_logged(command: list, log, env=None, check=True) -> int:
+    """Run a command and log its output. The reason of a failure is its last error, or its last line."""
     process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                env=env)
-    last = ""
+    last = error = ""
     for raw in process.stdout:
-        line = _ANSI.sub("", raw.decode("utf-8", "replace")).split("\r")[-1].strip()
+        # A progress bar rewrites its line: only its last state counts
+        line = _ANSI.sub("", raw.decode("utf-8", "replace")).rstrip().split("\r")[-1].strip()
         if line:
             last = line
             log(line)
+            if line.lower().startswith("error:"):
+                error = line[6:].strip()
     code = process.wait()
     if check and code:
-        raise InstallError(last or f"The command failed with code {code}.")
+        raise InstallError(error or last or f"The command failed with code {code}.")
     return code

@@ -1,11 +1,14 @@
 import { Fragment } from "react";
+import { EngineInstaller, RestartAsAdmin } from "../components/EngineInstaller";
 import { Header, Notice } from "../components/ui";
 import type { EngineStatus, Tool } from "../lib/types";
+import type { EngineSetup } from "../lib/useEngineSetup";
 import { jobActive, type JobState } from "../lib/useJob";
 import { ENGINE_LABEL, engineProblem } from "./Engine";
 
 export function Tools(props: {
   engine: EngineStatus;
+  setup: EngineSetup;
   /** Null until they are checked */
   tools: Tool[] | null;
   checking: boolean;
@@ -42,6 +45,13 @@ export function Tools(props: {
               Used by the CLI and this app. One copy, in <code>{engine.path}</code>
             </p>
             {problem && <p>{problem}</p>}
+            {problem && engine.state !== "newer" && <EngineInstaller engine={engine} setup={props.setup} />}
+            {!problem && !engine.writable && (
+              <>
+                <p>Your account cannot write in this folder, so scans and installations will fail.</p>
+                {engine.canElevate && <RestartAsAdmin />}
+              </>
+            )}
           </div>
         </section>
         {!tools && props.checking && <p className="muted">Checking the scanning tools…</p>}

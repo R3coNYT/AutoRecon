@@ -116,6 +116,22 @@ export interface EngineStatus {
   required: string;
   path: string;
   canScan: boolean;
+  /** Whether this account may write in the folder of the engine */
+  writable: boolean;
+  /** Whether restarting as administrator would give more rights */
+  canElevate: boolean;
+}
+
+export type SetupStep = "engine" | "python" | "packages" | "files";
+
+export type SetupEvent =
+  | { type: "step"; name: SetupStep }
+  | { type: "progress"; percent: number }
+  | { type: "log"; text: string };
+
+export interface SetupFailure {
+  message: string;
+  needsAdmin: boolean;
 }
 
 /** What runs besides scans */

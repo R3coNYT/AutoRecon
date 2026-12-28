@@ -10,8 +10,12 @@ __pycache__/
 output/
 results/
 
-# Engine locks
+# Engine state (locks, updates, programs that use it)
 .locks/
+.update/
+.download/
+engine.json
+/python/
 
 # Desktop app
 app/node_modules/

@@ -69,6 +69,14 @@ def test_install_takes_only_the_executable(server, catalogue, name):
     assert "Checksum verified" in log
 
 
+def test_the_executable_may_have_another_name_in_the_archive(server, catalogue):
+    folder, url = server
+    digest = archive(folder / "tool.zip", {"fake-ng.exe": b"program", "fake-ng.pdb": b"symbols", "a.dll": b"library"})
+    bin_dir = catalogue(tools.Download(url + "tool.zip", digest, 1, "fake-ng.exe"))
+    tools.install("Fake", lambda _: None)
+    assert sorted(p.name for p in bin_dir.iterdir()) == ["a.dll", f"fake{EXE}"]
+
+
 def test_a_changed_file_is_not_installed(server, catalogue):
     folder, url = server
     archive(folder / "tool.zip", {f"fake{EXE}": b"something else"})
@@ -98,12 +106,21 @@ def test_a_tool_that_does_not_start_is_reported(server, catalogue):
         tools.install("Fake", lambda _: None)
 
 
+def test_the_output_of_a_command_is_shown_and_explains_a_failure():
+    code = ("import sys; w = sys.stdout.buffer.write\n"
+            r"w(b'Collecting a\r\n 10%\r 100%\r\nERROR: No space left\r\n\r\nCheck the disk.\r\n'); sys.exit(1)")
+    log = []
+    with pytest.raises(tools.InstallError, match="^No space left$"):
+        tools.run_logged([sys.executable, "-c", code], log.append)
+    assert log == ["Collecting a", "100%", "ERROR: No space left", "Check the disk."]
+
+
 def test_pip_only_accepts_the_known_files(catalogue, monkeypatch):
     calls = []
 
     def call(command, log, **_):
         calls.append((command, open(command[-1]).read()))
-    monkeypatch.setattr(tools, "_call", call)
+    monkeypatch.setattr(tools, "run_logged", call)
     catalogue(tools._ARJUN)
     tools.install("Fake", lambda _: None)
     command, requirements = calls[0]

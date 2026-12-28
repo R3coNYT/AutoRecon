@@ -14,6 +14,7 @@ import type {
   ScanRequest,
   Settings,
   SettingsChanges,
+  SetupEvent,
   Tool,
 } from "./types";
 
@@ -22,6 +23,11 @@ export interface Backend {
   /** Invented data, for working on the interface in a browser. */
   sample: boolean;
   engineStatus(): Promise<EngineStatus>;
+  /** Installs, repairs or updates the engine. False if the user stopped it. Rejects with a SetupFailure. */
+  installEngine(onEvent: (event: SetupEvent) => void): Promise<boolean>;
+  stopEngineInstall(): Promise<void>;
+  /** Windows only. The app closes, then opens again with more rights. */
+  restartAsAdmin(): Promise<void>;
   listResults(): Promise<Listing>;
   readReport(id: string): Promise<Report>;
   /** Opens the folder of a scan, or one of its files. */
@@ -55,6 +61,9 @@ export interface Backend {
 export const tauriBackend: Backend = {
   sample: false,
   engineStatus: () => invoke("engine_status"),
+  installEngine: (onEvent) => invoke("install_engine", { channel: new Channel<SetupEvent>(onEvent) }),
+  stopEngineInstall: () => invoke("stop_engine_install"),
+  restartAsAdmin: () => invoke("restart_as_admin"),
   listResults: () => invoke("list_results"),
   readReport: (id) => invoke("read_report", { id }),
   openItem: (id, file) => invoke("open_item", { id, file: file ?? null }),
@@ -80,5 +89,6 @@ export const tauriBackend: Backend = {
 export const BackendContext = createContext<Backend>(tauriBackend);
 export const useBackend = () => useContext(BackendContext);
 
-/** Commands reject with a plain string. */
-export const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
+/** Commands reject with a plain string, or with an object that has a message. */
+export const message = (error: unknown) =>
+  typeof error === "object" && error && "message" in error ? String(error.message) : String(error);

@@ -4,6 +4,7 @@ import { Sidebar, type Screen } from "./components/Sidebar";
 import { message, useBackend } from "./lib/backend";
 import { isActive } from "./lib/scanState";
 import type { EngineStatus, Listing, ScanRequest, Settings, Tool } from "./lib/types";
+import { useEngineSetup } from "./lib/useEngineSetup";
 import { jobActive, useJob } from "./lib/useJob";
 import { useScan } from "./lib/useScan";
 import { engineProblem, Unavailable } from "./screens/Engine";
@@ -35,6 +36,7 @@ export function App() {
   const backend = useBackend();
   const scan = useScan();
   const job = useJob();
+  const setup = useEngineSetup();
   const [screen, setScreen] = useState<Screen>("new");
   const [openId, setOpenId] = useState<string | null>(null);
   const [draft, setDraft] = useState<Partial<ScanRequest>>({});
@@ -72,6 +74,12 @@ export function App() {
 
   // Also when a scan starts or ends, which changes the results
   useEffect(() => void refresh(), [refresh, active]);
+
+  // After a first installation, Setup says what comes next before leaving the screen
+  const installed = setup.status === "done" && engine?.state !== "missing";
+  useEffect(() => {
+    if (installed) void refresh();
+  }, [refresh, installed]);
 
   // Slower than the rest, so nothing waits for it. Again after an installation, even a failed one
   const canScan = !!engine?.canScan;
@@ -150,7 +158,7 @@ export function App() {
     </Unavailable>
   );
 
-  if (engine.state === "missing") return <Setup engine={engine} onCheck={refresh} />;
+  if (engine.state === "missing") return <Setup engine={engine} setup={setup} onCheck={refresh} onDone={() => go("tools")} />;
 
   return (
     <div className="shell">
@@ -216,6 +224,7 @@ export function App() {
         {screen === "tools" && (
           <Tools
             engine={engine}
+            setup={setup}
             tools={tools}
             checking={checking}
             failure={toolsFailure}

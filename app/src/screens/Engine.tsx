@@ -16,11 +16,11 @@ export function engineProblem(engine: EngineStatus): string | null {
     case "current":
       return null;
     case "outdated":
-      return `The installed engine is ${engine.version ? `version ${engine.version}` : "an older version"}. The app needs version ${engine.required} to scan. Your results can still be read.`;
+      return `The installed engine is ${engine.version ? `version ${engine.version}` : "an older version"}. The app needs version ${engine.required} to scan. Your results can still be read. An update keeps your results, settings and plugins.`;
     case "newer":
       return `The installed engine, version ${engine.version}, is newer than this app. Update the app to scan.`;
     case "incomplete":
-      return "The Python environment of the engine is missing. Run the AutoRecon installer again to restore it.";
+      return "Part of the Python environment of the engine is missing or damaged. Repairing it keeps your results, settings and plugins.";
     case "missing":
       return "The engine is not installed.";
   }

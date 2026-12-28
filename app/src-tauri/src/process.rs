@@ -71,7 +71,7 @@ mod os {
 #[cfg(unix)]
 mod os {
     use super::*;
-    use std::{fs, thread, time::Duration};
+    use std::{ffi::OsString, fs, thread, time::Duration};
 
     const MARK: &str = "AUTORECON_SCAN_ID";
 
@@ -84,9 +84,45 @@ mod os {
     pub fn spawn(command: &mut Command) -> io::Result<(Child, ProcessTree)> {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
         let id = format!("{}-{}", std::process::id(), now.as_nanos());
+        outside_appimage(command, |name| std::env::var_os(name), std::env::vars_os());
         let child = command.env(MARK, &id).spawn()?;
         let tree = ProcessTree { mark: format!("{MARK}={id}").into_bytes() };
         Ok((child, tree))
+    }
+
+    /// An AppImage makes its own libraries win over those of the system. Python and the tools need the latter.
+    fn outside_appimage(
+        command: &mut Command,
+        get: impl Fn(&str) -> Option<OsString>,
+        variables: impl Iterator<Item = (OsString, OsString)>,
+    ) {
+        let Some(image) = get("APPDIR").filter(|image| !image.is_empty()) else { return };
+        for (name, value) in variables {
+            let kept: Vec<_> = std::env::split_paths(&value).filter(|path| !path.starts_with(&image)).collect();
+            if kept.len() == std::env::split_paths(&value).count() {
+                continue;
+            }
+            match std::env::join_paths(&kept) {
+                Ok(value) if !kept.is_empty() => command.env(name, value),
+                _ => command.env_remove(name),
+            };
+        }
+    }
+
+    #[test]
+    fn children_do_not_see_the_appimage() {
+        let variables = [
+            ("APPDIR", "/tmp/.mount_A"),
+            ("PATH", "/tmp/.mount_A/usr/bin:/usr/bin"),
+            ("LD_LIBRARY_PATH", "/tmp/.mount_A/usr/lib"),
+            ("HOME", "/home/me"),
+        ]
+        .map(|(name, value)| (OsString::from(name), OsString::from(value)));
+        let mut command = Command::new("true");
+        outside_appimage(&mut command, |_| Some("/tmp/.mount_A".into()), variables.into_iter());
+        let changes: Vec<_> =
+            command.get_envs().map(|(n, v)| (n.to_str().unwrap(), v.and_then(|v| v.to_str()))).collect();
+        assert_eq!(changes, [("APPDIR", None), ("LD_LIBRARY_PATH", None), ("PATH", Some("/usr/bin"))]);
     }
 
     impl ProcessTree {

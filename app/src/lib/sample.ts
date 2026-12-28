@@ -2,7 +2,7 @@ import type { Backend } from "./backend";
 import * as mock from "./mock";
 import { reports } from "./mock";
 import { simulateScan } from "./simulator";
-import type { EngineEvent, JobEvent, JobRequest } from "./types";
+import type { EngineEvent, EngineStatus, JobEvent, JobRequest, SetupStep } from "./types";
 
 /** Stands in for the shell in a browser. */
 export function createSampleBackend(): Backend {
@@ -11,6 +11,9 @@ export function createSampleBackend(): Backend {
   let sendJob: (event: JobEvent) => void = () => {};
   let jobTimer: ReturnType<typeof setInterval>;
   let { settings, tools, maps } = mock;
+  // ?engine=missing, outdated or incomplete shows the other states
+  let engine = (new URLSearchParams(location.search).get("engine") ?? "current") as EngineStatus["state"];
+  let stopSetup = () => {};
 
   const endJob = (request: JobRequest) => {
     if (request.action === "install")
@@ -26,12 +29,31 @@ export function createSampleBackend(): Backend {
   return {
     sample: true,
     engineStatus: async () => ({
-      state: "current",
-      version: "1.0.0",
+      state: engine,
+      version: engine === "missing" || engine === "outdated" ? null : "1.0.0",
       required: "1.0.0",
       path: "C:\\Tools\\AutoRecon",
-      canScan: true,
+      canScan: engine === "current",
+      writable: true,
+      canElevate: false,
     }),
+    installEngine: async (onEvent) => {
+      let stopped = false;
+      stopSetup = () => (stopped = true);
+      for (const name of ["engine", "python", "packages", "files"] satisfies SetupStep[]) {
+        onEvent({ type: "step", name });
+        for (let part = 1; part <= 5; part++) {
+          if (name === "engine") onEvent({ type: "progress", percent: part * 20 });
+          else onEvent({ type: "log", text: `Working on ${name}, part ${part}` });
+          await new Promise((resolve) => setTimeout(resolve, 250));
+          if (stopped) return false;
+        }
+      }
+      engine = "current";
+      return true;
+    },
+    stopEngineInstall: async () => stopSetup(),
+    restartAsAdmin: async () => {},
     listResults: async () => ({ clients: [...new Set(reports.map((report) => report.client!))], reports }),
     readReport: async (id) => reports.find((report) => report.id === id) ?? reports[0],
     openItem: async () => {

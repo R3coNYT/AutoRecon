@@ -79,14 +79,15 @@ def scan_lock():
 
 
 @contextmanager
-def update_lock():
+def update_lock(folder: Path = None):
     """Held while the engine is replaced. Raises EngineBusy if it is in use."""
-    LOCK_DIR.mkdir(exist_ok=True)
-    file = _acquire(LOCK_DIR / "update.lock")
+    folder = folder or LOCK_DIR
+    folder.mkdir(exist_ok=True)
+    file = _acquire(folder / "update.lock")
     if file is None:
         raise EngineBusy("The AutoRecon engine is already being updated.")
     try:
-        for scan in LOCK_DIR.glob("scan-*.lock"):
+        for scan in folder.glob("scan-*.lock"):
             if _is_held(scan):
                 raise EngineBusy("A scan is running. Update the engine once it ends.")
             scan.unlink(missing_ok=True)

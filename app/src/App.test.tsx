@@ -5,7 +5,7 @@ import { Crash } from "./components/Crash";
 import { BackendContext, type Backend } from "./lib/backend";
 import { ReportView } from "./screens/Report";
 import * as mock from "./lib/mock";
-import type { EngineEvent, EngineStatus, JobEvent, Listing, Report, Tool } from "./lib/types";
+import type { EngineEvent, EngineStatus, JobEvent, Listing, Report, SetupEvent, Tool } from "./lib/types";
 
 afterEach(cleanup);
 
@@ -49,7 +49,7 @@ it("shows why a port scan failed instead of claiming there are no ports", () => 
 });
 
 
-const current: EngineStatus = { state: "current", version: "1.0.0", required: "1.0.0", path: "/opt/autorecon", canScan: true };
+const current: EngineStatus = { state: "current", version: "1.0.0", required: "1.0.0", path: "/opt/autorecon", canScan: true, writable: true, canElevate: false };
 
 const installed = (name: string): Tool => ({
   name, usedFor: "", required: name === "Nmap", aiOnly: false, installed: true, version: "1.0", source: null, manual: null,
@@ -65,6 +65,9 @@ async function openApp(options: { engine?: Partial<EngineStatus>; listing?: List
   const backend = {
     sample: false,
     engineStatus: vi.fn(async () => ({ ...current, ...options.engine })),
+    installEngine: vi.fn(async () => true),
+    stopEngineInstall: vi.fn(async () => {}),
+    restartAsAdmin: vi.fn(async () => {}),
     listResults: vi.fn(async () => options.listing ?? { clients: ["acme"], reports: [] }),
     readReport: vi.fn(async () => report({})),
     openItem: vi.fn(async () => {}),
@@ -153,11 +156,99 @@ it("reads results but does not scan with an outdated engine", async () => {
   expect(backend.readReport).toHaveBeenCalledWith("c/t.example");
 });
 
-it("does not pretend to install a missing engine", async () => {
-  const { backend } = await openApp({ engine: { state: "missing", version: null, canScan: false } });
-  expect(screen.getByRole("heading").textContent).toMatch(/not installed/);
+/** An installation that the test drives. */
+function engineInstall() {
+  let status: Partial<EngineStatus> = {};
+  let send: (event: SetupEvent) => void = () => {};
+  let end: { resolve: (done: boolean) => void; reject: (reason: unknown) => void };
+  const installEngine = vi.fn((onEvent: typeof send) => {
+    send = onEvent;
+    return new Promise<boolean>((resolve, reject) => (end = { resolve, reject }));
+  });
+  return {
+    backend: { installEngine, engineStatus: vi.fn(async () => ({ ...current, ...status })) },
+    become: (next: Partial<EngineStatus>) => (status = next),
+    emit: (...events: SetupEvent[]) => act(async () => events.forEach((event) => send(event))),
+    finish: (done: boolean) => act(async () => end.resolve(done)),
+    fail: (reason: unknown) => act(async () => end.reject(reason)),
+  };
+}
+const missing = { state: "missing", version: null, canScan: false } as const;
+
+it("installs a missing engine, then leads to the tools", async () => {
+  const install = engineInstall();
+  install.become(missing);
+  await openApp({ backend: install.backend });
   await click("Check again");
-  expect(backend.engineStatus).toHaveBeenCalledTimes(2);
+  expect(install.backend.engineStatus).toHaveBeenCalledTimes(2);
+  expect(install.backend.installEngine).not.toHaveBeenCalled();
+  await click("Install engine");
+  await install.emit({ type: "step", name: "engine" }, { type: "progress", percent: 40 });
+  expect(screen.getByText("Download the engine (40%)")).toBeTruthy();
+  await install.emit({ type: "step", name: "packages" }, { type: "log", text: "Collecting rich" });
+  expect(screen.getByRole("status").textContent).toBe("Collecting rich");
+  install.become({});
+  await install.finish(true);
+  expect(screen.getByRole("heading").textContent).toBe("The engine is ready");
+  await click("Continue");
+  expect(screen.getByRole("heading", { name: "Tools" })).toBeTruthy();
+});
+
+it("can stop the installation of the engine", async () => {
+  const install = engineInstall();
+  install.become(missing);
+  const { backend } = await openApp({ backend: install.backend });
+  await click("Install engine");
+  await click("Stop");
+  expect(backend.stopEngineInstall).toHaveBeenCalled();
+  expect(screen.getByRole("button", { name: "Stopping…" })).toBeTruthy();
+  await install.finish(false);
+  expect(screen.getByRole("button", { name: "Install engine" })).toBeTruthy();
+  expect(screen.queryByRole("alert")).toBeNull();
+});
+
+it("offers administrator rights only when they would help", async () => {
+  const install = engineInstall();
+  install.become({ ...missing, canElevate: true });
+  const { backend } = await openApp({ backend: install.backend });
+  await click("Install engine");
+  await install.fail({ message: "The download failed.", needsAdmin: false });
+  expect(screen.getByRole("alert").textContent).toBe("The download failed.");
+  expect(screen.queryByRole("button", { name: /administrator/ })).toBeNull();
+  await click("Try again");
+  await install.fail({ message: "Your account cannot write there.", needsAdmin: true });
+  await click("Restart as administrator");
+  expect(backend.restartAsAdmin).toHaveBeenCalled();
+});
+
+it("updates an outdated engine from Tools, even while another screen is open", async () => {
+  const install = engineInstall();
+  install.become({ state: "outdated", version: "0.9.0", canScan: false });
+  const { backend } = await openApp({ backend: install.backend });
+  await click("Show engine");
+  await click("Update engine");
+  await install.emit({ type: "step", name: "files" });
+  await click("Results");
+  await click(/^Tools/);
+  expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
+  install.become({});
+  await install.finish(true);
+  expect(screen.getByText("Up to date")).toBeTruthy();
+  expect(backend.listTools).toHaveBeenCalled();
+});
+
+it("repairs without downloading the engine again, and says when the folder is protected", async () => {
+  const install = engineInstall();
+  install.become({ state: "incomplete", canScan: false });
+  await openApp({ backend: install.backend });
+  await click("Show engine");
+  await click("Repair engine");
+  expect(screen.getByText("Prepare Python")).toBeTruthy();
+  expect(screen.queryByText("Download the engine")).toBeNull();
+  install.become({ writable: false, canElevate: true });
+  await install.finish(true);
+  expect(screen.getByText(/cannot write in this folder/)).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Restart as administrator" })).toBeTruthy();
 });
 
 it("shows no sample data in the real app", async () => {

@@ -1,15 +1,18 @@
 //! Shell of the AutoRecon app. The interface can only call the commands listed in run().
 
+pub mod admin;
 pub mod engine;
 pub mod process;
 pub mod query;
 pub mod results;
 pub mod scan;
+pub mod setup;
 
 use engine::{Engine, State as EngineState};
 use scan::Scan;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use setup::{Setup, Sources};
 use std::collections::BTreeMap;
 use std::time::Duration;
 use tauri::ipc::Channel;
@@ -95,6 +98,37 @@ async fn background<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static
 #[tauri::command]
 fn engine_status(engine: State<Engine>) -> engine::Status {
     engine.status()
+}
+
+/// Install, repair or update the engine. Lasts until it ends. False if the user stopped it.
+#[tauri::command]
+async fn install_engine(
+    engine: State<'_, Engine>,
+    setup: State<'_, Setup>,
+    scan: State<'_, Scan>,
+    job: State<'_, Job>,
+    channel: Channel<setup::Event>,
+) -> Result<bool, setup::Failure> {
+    if scan.is_running() || job.0.is_running() {
+        return Err("Something is running. Wait for it to end, or stop it.".into());
+    }
+    let (engine, setup) = (engine.inner().clone(), setup.inner().clone());
+    background(move || setup.run(&engine, &Sources::of_this_build(), &|event| drop(channel.send(event)))).await?
+}
+
+#[tauri::command]
+fn stop_engine_install(setup: State<Setup>) {
+    setup.stop();
+}
+
+#[tauri::command]
+fn restart_as_admin(app: AppHandle, setup: State<Setup>, scan: State<Scan>, job: State<Job>) -> Result<(), String> {
+    if setup.is_running() || scan.is_running() || job.0.is_running() {
+        return Err("Something is running. Wait for it to end, or stop it.".into());
+    }
+    admin::restart()?;
+    app.exit(0);
+    Ok(())
 }
 
 #[tauri::command]
@@ -232,10 +266,16 @@ async fn open_plugins_folder(engine: State<'_, Engine>) -> Result<(), String> {
 
 /// Called once the user confirmed that closing stops what is running.
 #[tauri::command]
-async fn quit(app: AppHandle, scan: State<'_, Scan>, job: State<'_, Job>) -> Result<(), String> {
-    let (scan, job) = (scan.inner().clone(), job.0.clone());
+async fn quit(
+    app: AppHandle,
+    scan: State<'_, Scan>,
+    job: State<'_, Job>,
+    setup: State<'_, Setup>,
+) -> Result<(), String> {
+    let (scan, job, setup) = (scan.inner().clone(), job.0.clone(), setup.inner().clone());
     background(move || {
         scan.stop();
+        setup.stop_and_wait();
         job.stop_and_wait();
         scan.stop_and_wait();
     })
@@ -245,6 +285,8 @@ async fn quit(app: AppHandle, scan: State<'_, Scan>, job: State<'_, Job>) -> Res
 }
 
 pub fn run() {
+    let engine = Engine::locate();
+    engine.join();
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| {
             if let Some(window) = app.get_webview_window("main") {
@@ -253,12 +295,16 @@ pub fn run() {
             }
         }))
         .plugin(tauri_plugin_dialog::init())
-        .manage(Engine::locate())
+        .manage(engine)
+        .manage(Setup::default())
         .manage(Scan::default())
         .manage(Job::default())
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
-                if window.state::<Scan>().is_running() || window.state::<Job>().0.is_running() {
+                if window.state::<Scan>().is_running()
+                    || window.state::<Job>().0.is_running()
+                    || window.state::<Setup>().is_running()
+                {
                     api.prevent_close();
                     let _ = window.emit("close-requested", ());
                 }
@@ -266,6 +312,9 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             engine_status,
+            install_engine,
+            stop_engine_install,
+            restart_as_admin,
             list_results,
             read_report,
             open_item,

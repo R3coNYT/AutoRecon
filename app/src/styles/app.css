@@ -1001,6 +1001,67 @@ td > .tag:first-child,
   margin-top: 4px;
   color: var(--soft);
 }
+.engine > div {
+  flex: 1;
+  min-width: 0;
+}
+.engine > div > .button {
+  margin-top: 12px;
+}
+
+/* Installation of the engine, on the first launch and in Tools */
+.installer {
+  display: grid;
+  gap: 12px;
+  width: 100%;
+}
+.engine .installer {
+  margin-top: 12px;
+}
+.installer ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.installer li {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-height: 28px;
+  color: var(--muted);
+}
+.installer li.done,
+.installer li.running,
+.installer li.stopping,
+.installer li.failed {
+  color: var(--text);
+}
+.installer li.done svg {
+  color: var(--green);
+}
+.installer li:is(.running, .stopping) svg {
+  color: var(--signal);
+}
+.installer li.failed svg {
+  color: var(--red);
+}
+.installer .dot {
+  width: 5px;
+  height: 5px;
+  margin: 0 5px;
+  border-radius: 50%;
+  background: var(--control);
+}
+.installer .line {
+  overflow: hidden;
+  margin: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.installer .actions {
+  flex-wrap: wrap;
+  justify-content: flex-start;
+}
 
 .data .detail:hover {
   background: none;
@@ -1026,6 +1087,7 @@ td > .tag:first-child,
   display: grid;
   gap: 18px;
   justify-items: start;
+  width: 100%;
   max-width: 460px;
 }
 .setup .mark {
