@@ -86,6 +86,7 @@ export function LiveScan(props: { scan: ScanState; onStop: () => void; onReport:
   const [confirming, setConfirming] = useState(false);
   const [onlyProblems, setOnlyProblems] = useState(false);
   const logRef = useRef<HTMLDivElement>(null);
+  const following = useRef(true);
   const active = isActive(scan);
   const host = scan.hosts.find((item) => item.name === selected) ?? scan.hosts[0];
   const logs = onlyProblems ? scan.logs.filter((line) => line.level !== "info") : scan.logs;
@@ -93,7 +94,7 @@ export function LiveScan(props: { scan: ScanState; onStop: () => void; onReport:
 
   useEffect(() => {
     const box = logRef.current;
-    if (box && box.scrollHeight - box.scrollTop - box.clientHeight < 120) box.scrollTop = box.scrollHeight;
+    if (box && following.current) box.scrollTop = box.scrollHeight;
   }, [logs.length]);
 
   const mode = NMAP_MODES.find((item) => item.value === scan.request?.nmapMode)?.label;
@@ -188,7 +189,14 @@ export function LiveScan(props: { scan: ScanState; onStop: () => void; onReport:
                 <span>Warnings and errors only</span>
               </label>
             </div>
-            <div className="log-lines" ref={logRef} tabIndex={0}>
+            <div
+              className="log-lines"
+              ref={logRef}
+              tabIndex={0}
+              onScroll={({ currentTarget: box }) => {
+                following.current = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
+              }}
+            >
               {logs.length === 0 && <p>{onlyProblems ? "No warning or error." : "Nothing yet."}</p>}
               {logs.map((line, index) => (
                 <p key={index} className={line.level}>
