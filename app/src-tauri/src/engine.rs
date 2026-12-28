@@ -305,6 +305,7 @@ mod tests {
     use std::fs;
 
     fn engine(version: Option<&str>, python: bool) -> (tempfile::TempDir, Status) {
+        std::env::remove_var("AUTORECON_PYTHON"); // set for tests/bridge.rs, it would hide the environment
         let dir = tempfile::tempdir().unwrap();
         fs::create_dir_all(dir.path().join("core")).unwrap();
         fs::write(dir.path().join("core/orchestrator.py"), "").unwrap();
@@ -313,8 +314,8 @@ mod tests {
         }
         let engine = Engine { root: dir.path().into() };
         if python {
-            fs::create_dir_all(engine.python().parent().unwrap()).unwrap();
-            fs::write(engine.python(), "").unwrap();
+            fs::create_dir_all(engine.env_python().parent().unwrap()).unwrap();
+            fs::write(engine.env_python(), "").unwrap();
         }
         let status = engine.status();
         (dir, status)
