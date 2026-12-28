@@ -2,7 +2,6 @@ import { Activity, FolderSearch, Moon, Puzzle, Radar, Settings, Sun, Wrench } fr
 import type { Theme } from "../App";
 import { duration } from "../lib/format";
 import { isActive, type ScanState } from "../lib/scanState";
-import type { EngineStatus } from "../lib/types";
 
 export type Screen = "new" | "scan" | "results" | "plugins" | "settings" | "tools";
 
@@ -27,7 +26,8 @@ export function Sidebar(props: {
   screen: Screen;
   onNavigate: (screen: Screen) => void;
   scan: ScanState;
-  engine: EngineStatus;
+  /** What is missing in Tools */
+  missing: number;
   theme: Theme;
   onTheme: () => void;
 }) {
@@ -49,9 +49,9 @@ export function Sidebar(props: {
             >
               <Icon size={17} aria-hidden="true" />
               <span>{label}</span>
-              {id === "tools" && !props.engine.canScan && (
-                <b className="count" aria-label="Needs attention">
-                  1
+              {id === "tools" && props.missing > 0 && (
+                <b className="count" aria-label={`${props.missing} missing`}>
+                  {props.missing}
                 </b>
               )}
             </button>

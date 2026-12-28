@@ -5,6 +5,7 @@ _PLUGIN_DIR = Path(__file__).parent
 if str(_PLUGIN_DIR) not in sys.path:
     sys.path.insert(0, str(_PLUGIN_DIR))
 
+import os
 import re
 import shutil
 from datetime import datetime
@@ -147,21 +148,7 @@ def create_footer_overlay(page_number: int) -> PdfReader:
     return PdfReader(packet)
 
 
-def merge_mapping_into_recon_pdf(recon_pdf: Path, mapping_pdf: Path) -> Path:
-    """
-    Insert the mapping PDF pages into the recon PDF (before the author page).
-    Creates a timestamped backup before writing.
-    Returns the backup path.
-    """
-    if not recon_pdf.exists():
-        raise FileNotFoundError(f"Recon PDF not found: {recon_pdf}")
-    if not mapping_pdf.exists():
-        raise FileNotFoundError(f"Mapping PDF not found: {mapping_pdf}")
-
-    ts          = datetime.now().strftime("%Y%m%d-%H%M%S")
-    backup_path = recon_pdf.with_suffix(f".backup_{ts}.pdf")
-    shutil.copy2(recon_pdf, backup_path)
-
+def _merge(recon_pdf: Path, mapping_pdf: Path) -> PdfWriter:
     recon_reader   = PdfReader(str(recon_pdf))
     mapping_reader = PdfReader(str(mapping_pdf))
     insert_at      = find_insert_index_before_author(recon_reader)
@@ -177,12 +164,40 @@ def merge_mapping_into_recon_pdf(recon_pdf: Path, mapping_pdf: Path) -> Path:
 
     for page in final_pages:
         overlay_page = create_footer_overlay(page_counter).pages[0]
-        page.merge_page(overlay_page)
-        writer.add_page(page)
+        # pypdf 7 only merges into pages that belong to a writer
+        writer.add_page(page).merge_page(overlay_page)
         page_counter += 1
 
-    with open(recon_pdf, "wb") as f:
-        writer.write(f)
+    return writer
+
+
+def merge_mapping_into_recon_pdf(recon_pdf: Path, mapping_pdf: Path) -> Path:
+    """
+    Insert the mapping PDF pages into the recon PDF (before the author page).
+    Creates a timestamped backup before writing.
+    Returns the backup path.
+    """
+    if not recon_pdf.exists():
+        raise FileNotFoundError(f"Recon PDF not found: {recon_pdf}")
+    if not mapping_pdf.exists():
+        raise FileNotFoundError(f"Mapping PDF not found: {mapping_pdf}")
+
+    writer = _merge(recon_pdf, mapping_pdf)
+
+    ts          = datetime.now().strftime("%Y%m%d-%H%M%S")
+    backup_path = recon_pdf.with_suffix(f".backup_{ts}.pdf")
+    shutil.copy2(recon_pdf, backup_path)
+
+    # The report may be open in a reader: replace it in one go, or leave it as it was
+    temporary = recon_pdf.with_suffix(".pdf.tmp")
+    try:
+        with open(temporary, "wb") as f:
+            writer.write(f)
+        os.replace(temporary, recon_pdf)
+    except OSError:
+        temporary.unlink(missing_ok=True)
+        backup_path.unlink(missing_ok=True)
+        raise
 
     return backup_path
 

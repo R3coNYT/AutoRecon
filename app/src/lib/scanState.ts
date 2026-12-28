@@ -1,6 +1,6 @@
 import type { EngineEvent, LogLevel, Risk, ScanRequest } from "./types";
 
-export type StepState = "running" | "done" | "failed" | "stopped";
+export type StepState = "running" | "done" | "failed" | "skipped" | "stopped";
 
 export interface Step {
   name: string;
@@ -36,6 +36,8 @@ export interface ScanState {
   status: ScanStatus;
   request: ScanRequest | null;
   outputDir: string;
+  /** ChatGPT runs this scan, without the standard steps */
+  ai: boolean;
   hosts: Host[];
   logs: LogLine[];
   reason: string | null;
@@ -46,6 +48,7 @@ export const idleScan: ScanState = {
   status: "idle",
   request: null,
   outputDir: "",
+  ai: false,
   hosts: [],
   logs: [],
   reason: null,
@@ -76,7 +79,7 @@ function updateHost(hosts: Host[], name: string, update: (host: Host) => Host): 
 export function scanReducer(state: ScanState, event: EngineEvent): ScanState {
   if (event.type === "requested") return { ...idleScan, status: "running", request: event.request };
   if (!isActive(state)) return state;
-  if (event.type === "started") return { ...state, request: event.request, outputDir: event.outputDir };
+  if (event.type === "started") return { ...state, request: event.request, outputDir: event.outputDir, ai: !!event.ai };
   if (event.type === "stopping") return { ...state, status: "stopping" };
   if (event.type === "lost") return engineLost(state, event.detail);
 

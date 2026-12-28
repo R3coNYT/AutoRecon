@@ -16,7 +16,9 @@ def ping(target, on_line):
         cmd,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
-        text=True
+        text=True,
+        encoding="oem" if platform.system() == "Windows" else None,
+        errors="replace"
     )
     for line in process.stdout:
         on_line(line.strip())
@@ -26,6 +28,11 @@ def ping(target, on_line):
 class Plugin:
     name = "Ping"
     description = "Ping a target IP or domain"
+
+    def run_app(self, values, log):
+        """Called by the desktop app with the fields of manifest.json."""
+        if ping(values["target"], log):
+            raise RuntimeError("The host did not answer. It may still be up: many hosts ignore pings.")
 
     def run(self, context=None):
         console = context.get("console") if context else None

@@ -1,5 +1,6 @@
 """
-Runs one scan for the desktop app: python -m core.app_bridge, from the engine folder.
+Runs one scan, or one job of app_jobs.py, for the desktop app: python -m core.app_bridge,
+from the engine folder.
 
 stdin   first line: the request, as JSON
         then {"action": "stop"} to stop the scan. Closing stdin stops it too, so a scan
@@ -8,7 +9,6 @@ stdout  one JSON event per line, and nothing else: started, step, log, host_done
         then finished. A process that ends without "finished" has crashed.
 stderr  free text, useful only after a crash
 """
-import ipaddress
 import json
 import logging
 import os
@@ -17,6 +17,8 @@ import sys
 import threading
 import time
 from pathlib import Path
+
+from core import app_jobs
 
 ROOT = Path(__file__).resolve().parent.parent
 RESULTS_DIR = ROOT / "results"
@@ -43,33 +45,20 @@ SWITCHES = {
     "nvd": "--no-nvd",
 }
 
-_HOSTNAME = re.compile(r"(?=.{1,253}\Z)[a-z0-9_]([a-z0-9_-]{0,62})(\.[a-z0-9_]([a-z0-9_-]{0,62}))*\Z", re.I)
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 
 
 # ── Request ───────────────────────────────────────────────────────────────────
 
-def _check_target(target: str):
-    try:
-        if "/" in target:
-            ipaddress.ip_network(target, strict=False)
-        elif ":" in target:
-            ipaddress.ip_address(target)
-        elif not _HOSTNAME.match(target):
-            raise ValueError
-    except ValueError:
-        raise ValueError(f"This target is not a valid IP address, domain or range: {target}") from None
-
-
 def validate_request(request: dict) -> dict:
     """Return the request with clean values, or raise ValueError."""
     from core.nmap_scan import split_custom_args
-    from core.scan_prep import safe_name
+    from core.scan_prep import check_target, safe_name
 
     if not isinstance(request, dict) or request.get("action") != "scan":
         raise ValueError("Unknown request.")
     target = str(request.get("target", "")).strip()
-    _check_target(target)
+    check_target(target)
     mode = request.get("nmapMode", "auto")
     if mode != "auto" and mode not in NMAP_ENV:
         raise ValueError(f"Unknown Nmap mode: {mode}")
@@ -224,6 +213,11 @@ class _LogHandler(logging.Handler):
 
 # ── Stop ──────────────────────────────────────────────────────────────────────
 
+def add_python_tools():
+    """Tools installed by pip next to this Python (sqlmap, arjun) are found without activating it."""
+    os.environ["PATH"] = os.environ.get("PATH", "") + os.pathsep + str(Path(sys.executable).parent)
+
+
 class Stopped(RuntimeError):
     pass
 
@@ -351,7 +345,8 @@ def _scan(request: dict, channel: Channel, stopper: Stopper, prepare) -> dict:
         _set_nmap_mode(request)
         output_dir = prepare_output_dir(RESULTS_DIR / request["client"], request["target"])
         stopper.output_dir = output_dir
-        channel.send({"type": "started", "request": request, "outputDir": str(output_dir)})
+        ai = cli.ai_enabled()
+        channel.send({"type": "started", "request": request, "outputDir": str(output_dir), "ai": ai})
         outcome = Outcome(channel)
         events.subscribe(outcome.receive)
         logging.getLogger().addHandler(_LogHandler(channel))
@@ -360,8 +355,7 @@ def _scan(request: dict, channel: Channel, stopper: Stopper, prepare) -> dict:
 
 def main(prepare=None):
     os.chdir(ROOT)
-    # Tools installed by pip next to this Python (sqlmap, arjun) are found without activating it
-    os.environ["PATH"] = str(Path(sys.executable).parent) + os.pathsep + os.environ.get("PATH", "")
+    add_python_tools()
     os.environ["TQDM_DISABLE"] = "1"
     os.environ["PYTHONIOENCODING"] = "utf-8"
 
@@ -373,7 +367,14 @@ def main(prepare=None):
     stopper = Stopper(channel)
     threading.Thread(target=stopper.watch, daemon=True).start()
     try:
-        result = _scan(json.loads(line), channel, stopper, prepare)
+        request = json.loads(line)
+        action = request.get("action") if isinstance(request, dict) else None
+        if action in app_jobs.JOBS:
+            channel.send({"type": "started", "request": request})
+            app_jobs.JOBS[action](request, lambda text: channel.log("info", text))
+            result = {"state": "completed"}
+        else:
+            result = _scan(request, channel, stopper, prepare)
     except BaseException as e:
         if not stopper.stopping:
             import traceback

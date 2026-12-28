@@ -26,49 +26,15 @@ export function engineProblem(engine: EngineStatus): string | null {
   }
 }
 
-export function EngineScreen(props: { engine: EngineStatus; onCheck: () => void }) {
-  const { engine } = props;
-  const problem = engineProblem(engine);
-  return (
-    <div className="page">
-      <Header
-        title="Tools"
-        actions={
-          <button className="button" onClick={props.onCheck}>
-            Check again
-          </button>
-        }
-      />
-      <div className="scroll">
-        <section className="engine">
-          <div>
-            <h2>
-              AutoRecon engine {engine.version}
-              <span className={`tag ${problem ? "risk-medium" : "risk-low"}`}>{ENGINE_LABEL[engine.state]}</span>
-            </h2>
-            <p>
-              Used by the CLI and this app. One copy, in <code>{engine.path}</code>
-            </p>
-            {problem && <p>{problem}</p>}
-          </div>
-        </section>
-        <p className="muted">
-          The app does not check or install the scanning tools yet. A check whose tool is missing is skipped during the
-          scan, and the log says so.
-        </p>
-      </div>
-    </div>
-  );
-}
-
-/** A screen that the app does not offer yet. */
-export function Pending(props: { title: string; children: ReactNode }) {
+/** In place of a screen that needs an engine this app can run. */
+export function Unavailable(props: { title: string; children: ReactNode; action: ReactNode }) {
   return (
     <div className="page">
       <Header title={props.title} />
       <div className="scroll">
         <div className="empty">
           <p>{props.children}</p>
+          {props.action}
         </div>
       </div>
     </div>

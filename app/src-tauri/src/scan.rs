@@ -1,4 +1,4 @@
-//! The one scan that may run at a time, and its events.
+//! A run of the engine, one at a time, and its events. The app has one for scans and one for jobs.
 
 use crate::process::{self, ProcessTree};
 use serde_json::{json, Value};
@@ -67,7 +67,7 @@ impl Scan {
     pub fn start(&self, bridge: &mut Command, request: &Value) -> Result<(), String> {
         let mut state = self.state();
         if state.run.is_some() {
-            return Err("A scan is already running.".into());
+            return Err("Something is already running. Wait for it to end, or stop it.".into());
         }
         bridge.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
         let (mut child, tree) = process::spawn(bridge).map_err(|e| format!("The engine could not start: {e}"))?;

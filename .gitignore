@@ -21,3 +21,6 @@ app/src-tauri/gen/
 
 # Development engine environment
 autorecon_env/
+
+# Tools installed by the desktop app
+bin/

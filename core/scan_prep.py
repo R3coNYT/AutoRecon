@@ -1,4 +1,5 @@
 """Prepare the folder of a scan. Used by the CLI menu and the desktop app."""
+import ipaddress
 import re
 import shutil
 import zipfile
@@ -53,3 +54,18 @@ def prepare_output_dir(client_folder: Path, target: str) -> Path:
     except Exception:
         pass
     return output_dir
+
+
+_HOSTNAME = re.compile(r"(?=.{1,253}\Z)[a-z0-9_]([a-z0-9_-]{0,62})(\.[a-z0-9_]([a-z0-9_-]{0,62}))*\Z", re.I)
+
+
+def check_target(target: str):
+    try:
+        if "/" in target:
+            ipaddress.ip_network(target, strict=False)
+        elif ":" in target:
+            ipaddress.ip_address(target)
+        elif not _HOSTNAME.match(target):
+            raise ValueError
+    except ValueError:
+        raise ValueError(f"This target is not a valid IP address, domain or range: {target}") from None

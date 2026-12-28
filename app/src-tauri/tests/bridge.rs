@@ -1,5 +1,6 @@
 //! The real bridge, with the fake scan tools of tests/fake_engine.py.
 
+use autorecon_desktop::query;
 use autorecon_desktop::scan::Scan;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -124,4 +125,46 @@ fn a_missing_engine_is_an_error() {
     let scan = Scan::default();
     assert!(scan.start(&mut Command::new("does-not-exist"), &request("example.com")).is_err());
     assert!(!scan.is_running());
+}
+
+#[test]
+fn a_job_runs_next_to_a_scan() {
+    let (dir, plugins) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let demo = plugins.path().join("demo");
+    std::fs::create_dir(&demo).unwrap();
+    std::fs::write(
+        demo.join("manifest.json"),
+        r#"{"name": "Demo", "entry": "demo.py", "class": "Plugin", "app": {"fields": []}}"#,
+    )
+    .unwrap();
+    std::fs::write(demo.join("demo.py"), "class Plugin:\n    def run_app(self, values, log): log('hello')\n").unwrap();
+    let (scan, job) = (Scan::default(), Scan::default());
+    scan.start(&mut bridge(dir.path(), "slow"), &request("www.example.com")).unwrap();
+    let events = listen(&job);
+    job.start(&mut bridge(plugins.path(), "plugin"), &json!({ "action": "plugin", "id": "demo", "values": {} }))
+        .unwrap();
+    assert_eq!(until(&events, |e| e["type"] == "log")["text"], "hello");
+    assert_eq!(until(&events, |e| e["type"] == "finished")["state"], "completed");
+    assert!(scan.is_running());
+    scan.stop_and_wait();
+}
+
+fn api(code: &str) -> Command {
+    let mut command = Command::new(python());
+    command.args(["-c", code]).current_dir(repo());
+    command
+}
+
+#[test]
+fn questions_and_their_failures() {
+    let ask = |command: &mut Command, seconds| {
+        query::ask(command, &json!({ "action": "plugins" }), Duration::from_secs(seconds))
+    };
+    let mut real = Command::new(python());
+    real.args(["-m", "core.app_api"]).current_dir(repo());
+    assert_eq!(ask(&mut real, 30).unwrap()[0]["id"], "mapping");
+    assert_eq!(ask(&mut api(r#"print('{"error": "Sorry"}')"#), 30).unwrap_err(), "Sorry");
+    assert!(ask(&mut api("print('oops')"), 30).unwrap_err().contains("stopped"));
+    assert!(ask(&mut api("import time; time.sleep(60)"), 1).unwrap_err().contains("too long"));
+    assert!(ask(&mut Command::new("does-not-exist"), 1).is_err());
 }

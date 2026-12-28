@@ -3,9 +3,10 @@ import { CloseDialog } from "./components/CloseDialog";
 import { Sidebar, type Screen } from "./components/Sidebar";
 import { message, useBackend } from "./lib/backend";
 import { isActive } from "./lib/scanState";
-import type { EngineStatus, Listing, ScanRequest } from "./lib/types";
+import type { EngineStatus, Listing, ScanRequest, Settings, Tool } from "./lib/types";
+import { jobActive, useJob } from "./lib/useJob";
 import { useScan } from "./lib/useScan";
-import { EngineScreen, Pending } from "./screens/Engine";
+import { engineProblem, Unavailable } from "./screens/Engine";
 import { LiveScan } from "./screens/LiveScan";
 import { NewScan } from "./screens/NewScan";
 import { Plugins } from "./screens/Plugins";
@@ -33,18 +34,34 @@ const reportId = (outputDir: string) => outputDir.split(/[\\/]/).filter(Boolean)
 export function App() {
   const backend = useBackend();
   const scan = useScan();
+  const job = useJob();
   const [screen, setScreen] = useState<Screen>("new");
   const [openId, setOpenId] = useState<string | null>(null);
   const [draft, setDraft] = useState<Partial<ScanRequest>>({});
   const [engine, setEngine] = useState<EngineStatus | null>(null);
   const [listing, setListing] = useState<Listing | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
+  const [settings, setSettings] = useState<Settings | null>(null);
+  const [settingsFailure, setSettingsFailure] = useState<string | null>(null);
+  const [tools, setTools] = useState<Tool[] | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [toolsFailure, setToolsFailure] = useState<string | null>(null);
   const [theme, setTheme] = useState<Theme>(initialTheme);
   const active = isActive(scan);
 
   const refresh = useCallback(async () => {
     try {
       const [status, results] = await Promise.all([backend.engineStatus(), backend.listResults()]);
+      // Also read again because the CLI may have changed them
+      if (status.canScan) {
+        try {
+          setSettings(await backend.readSettings());
+          setSettingsFailure(null);
+        } catch (error) {
+          setSettings(null);
+          setSettingsFailure(message(error));
+        }
+      }
       setEngine(status);
       setListing(results);
       setFailure(null);
@@ -55,6 +72,24 @@ export function App() {
 
   // Also when a scan starts or ends, which changes the results
   useEffect(() => void refresh(), [refresh, active]);
+
+  // Slower than the rest, so nothing waits for it. Again after an installation, even a failed one
+  const canScan = !!engine?.canScan;
+  const installing = jobActive(job) && job.request?.action === "install";
+  const checkTools = useCallback(async () => {
+    if (!canScan) return;
+    setChecking(true);
+    try {
+      setTools(await backend.listTools());
+      setToolsFailure(null);
+    } catch (error) {
+      setToolsFailure(message(error));
+    }
+    setChecking(false);
+  }, [backend, canScan]);
+  useEffect(() => {
+    if (!installing) void checkTools();
+  }, [checkTools, installing]);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -68,7 +103,7 @@ export function App() {
   const go = (next: Screen) => {
     setOpenId(null);
     setScreen(next);
-    if (next === "results" || next === "new") void refresh();
+    if (next !== "scan") void refresh();
   };
   const openReport = (id: string) => {
     setOpenId(id);
@@ -95,6 +130,26 @@ export function App() {
       </main>
     );
 
+  const missing = (tools ?? []).filter((tool) => !tool.installed && (!tool.aiOnly || settings?.ai));
+  const unavailable = (title: string) => (
+    <Unavailable
+      title={title}
+      action={
+        engine.canScan ? (
+          <button className="button" onClick={() => void refresh()}>
+            Try again
+          </button>
+        ) : (
+          <button className="button" onClick={() => go("tools")}>
+            Show engine
+          </button>
+        )
+      }
+    >
+      {engineProblem(engine) ?? settingsFailure}
+    </Unavailable>
+  );
+
   if (engine.state === "missing") return <Setup engine={engine} onCheck={refresh} />;
 
   return (
@@ -103,7 +158,7 @@ export function App() {
         screen={screen}
         onNavigate={go}
         scan={scan}
-        engine={engine}
+        missing={engine.canScan ? missing.length : 1}
         theme={theme}
         onTheme={() => setTheme(theme === "dark" ? "light" : "dark")}
       />
@@ -115,6 +170,9 @@ export function App() {
             busy={active}
             engine={engine}
             listing={listing}
+            settings={settings}
+            tools={tools}
+            onOpenSettings={() => go("settings")}
             onOpenTools={() => go("tools")}
             onOpenScan={() => go("scan")}
             onStart={async (request) => {
@@ -143,24 +201,38 @@ export function App() {
             <Results reports={listing.reports} failure={failure} onOpen={openReport} onNew={() => go("new")} />
           ))}
         {screen === "plugins" &&
-          (backend.sample ? (
-            <Plugins />
+          (engine.canScan ? (
+            <Plugins
+              clients={listing.clients}
+              job={job}
+              onRun={(request) => backend.startJob(request)}
+              onStop={() => void backend.stopJob()}
+            />
           ) : (
-            <Pending title="Plugins">Plugins cannot be run from the app yet. They still work from the CLI.</Pending>
+            unavailable("Plugins")
           ))}
         {screen === "settings" &&
-          (backend.sample ? (
-            <SettingsScreen />
-          ) : (
-            <Pending title="Settings">
-              Settings cannot be changed from the app yet. Scans use those of the CLI, in <code>.env</code> in the
-              engine folder.
-            </Pending>
-          ))}
-        {screen === "tools" &&
-          (backend.sample ? <Tools engine={engine} /> : <EngineScreen engine={engine} onCheck={refresh} />)}
+          (settings ? <SettingsScreen settings={settings} onSaved={setSettings} /> : unavailable("Settings"))}
+        {screen === "tools" && (
+          <Tools
+            engine={engine}
+            tools={tools}
+            checking={checking}
+            failure={toolsFailure}
+            job={job}
+            onCheck={() => {
+              void refresh();
+              void checkTools();
+            }}
+            onInstall={(tool) => {
+              setToolsFailure(null);
+              backend.startJob({ action: "install", tool }).catch((error) => setToolsFailure(message(error)));
+            }}
+            onStop={() => void backend.stopJob()}
+          />
+        )}
       </main>
-      <CloseDialog />
+      <CloseDialog scanning={active} />
     </div>
   );
 }

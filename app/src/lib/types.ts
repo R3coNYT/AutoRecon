@@ -17,8 +17,9 @@ export type EngineEvent =
   | { type: "clock"; at: number }
   | { type: "stopping" }
   | { type: "lost"; detail: string }
-  | { type: "started"; request: ScanRequest; outputDir: string }
-  | { type: "step"; at: number; host: string; name: string; state: "running" | "done" | "failed"; reason?: string }
+  /** `ai`: ChatGPT runs this scan, without the standard steps */
+  | { type: "started"; request: ScanRequest; outputDir: string; ai?: boolean }
+  | { type: "step"; at: number; host: string; name: string; state: "running" | "done" | "failed" | "skipped"; reason?: string }
   | { type: "log"; at: number; level: LogLevel; text: string }
   | { type: "host_done"; at: number; host: string; ports: number; cves: number; risk: Risk | null }
   | { type: "host_failed"; at: number; host: string; reason: string }
@@ -115,4 +116,75 @@ export interface EngineStatus {
   required: string;
   path: string;
   canScan: boolean;
+}
+
+/** What runs besides scans */
+export type JobRequest =
+  | { action: "plugin"; id: string; values: Record<string, string> }
+  | { action: "map"; client: string; target: string; replace: boolean }
+  | { action: "install"; tool: string };
+
+export type JobEvent =
+  | { type: "requested"; request: JobRequest }
+  | { type: "started" }
+  | { type: "clock"; at: number }
+  | { type: "stopping" }
+  | { type: "lost"; detail: string }
+  | { type: "log"; text: string }
+  | { type: "finished"; state: "completed" | "cancelled" | "failed"; reason?: string };
+
+export type ImageKind = "logo" | "sign";
+
+/** Shared with the CLI. API keys never come back from the engine, only whether there is one. */
+export interface Settings {
+  nmapMode: NmapMode;
+  nmapArgs: string;
+  shodanKey: boolean;
+  ai: boolean;
+  openaiKey: boolean;
+  model: string;
+  language: string;
+  /** On the cover of the PDF reports */
+  name: string;
+  images: Record<ImageKind, boolean>;
+}
+
+/** An empty key removes the saved one. */
+export type SettingsChanges = Partial<
+  Omit<Settings, "images" | "shodanKey" | "openaiKey"> & { shodanKey: string; openaiKey: string }
+>;
+
+export interface Tool {
+  name: string;
+  usedFor: string;
+  required: boolean;
+  aiOnly: boolean;
+  installed: boolean;
+  version: string | null;
+  /** Where the app would install it from. Null when it cannot, `manual` then says what to do. */
+  source: string | null;
+  manual: string | null;
+}
+
+export interface Plugin {
+  id: string;
+  name: string;
+  description: string;
+  /** Null when the plugin only runs in the CLI */
+  form: { action: string; fields: { name: string; label: string; type: "target" | "text"; placeholder: string }[] } | null;
+  screen: "mapping" | null;
+  error: string | null;
+}
+
+export interface NetworkMap {
+  /** client/folder */
+  id: string;
+  client: string;
+  target: string;
+  hosts: number | null;
+  generatedAt: number;
+  /** Folders of the client that have a PDF report, the one of the same target first */
+  reports: string[];
+  /** Those that already include this map */
+  attached: string[];
 }

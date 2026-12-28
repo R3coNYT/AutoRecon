@@ -1,8 +1,9 @@
 import subprocess
 import json
-import shutil
 
-HTTPX_BIN = shutil.which("httpx") or "C:/Tools/bin/httpx.exe"
+from core.tools import find_httpx
+
+HTTPX_BIN = find_httpx() or "C:/Tools/bin/httpx.exe"
 
 def run_httpx(targets, output_dir=None, target_name=None, timeout=10):
 

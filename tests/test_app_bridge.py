@@ -206,3 +206,59 @@ def test_stop_kills_everything_and_keeps_finished_hosts(bridge, tmp_path, how):
     assert not list(tmp_path.glob("nmap-started-*")), "no new step may start after a stop"
     report = json.loads((tmp_path / "acme" / "example.com" / "report.json").read_text())
     assert report["partial"] is True and list(report["subdomains"]) == ["example.com"]
+
+
+# ── Jobs ──────────────────────────────────────────────────────────────────────
+
+def add_plugin(folder, body):
+    (folder / "demo").mkdir()
+    (folder / "demo" / "manifest.json").write_text(json.dumps(
+        {"name": "Demo", "entry": "demo.py", "class": "Plugin",
+         "app": {"fields": [{"name": "target", "type": "target"}]}}))
+    (folder / "demo" / "demo.py").write_text(
+        f"import subprocess, sys, time\nclass Plugin:\n    def run_app(self, values, log):\n        {body}\n")
+
+
+def job(target="example.com", **changes):
+    return {"action": "plugin", "id": "demo", "values": {"target": target}, **changes}
+
+
+def test_a_plugin_with_live_output(bridge, tmp_path):
+    add_plugin(tmp_path, "log('to ' + values['target']); print('printed')")
+    b = bridge("plugin")
+    b.send(job())
+    assert b.finish()["state"] == "completed"
+    assert b.events[0]["type"] == "started"
+    assert sorted(b.logs()) == ["printed", "to example.com"]
+
+
+@pytest.mark.parametrize("changes, reason", [
+    ({"values": {"target": "-t"}}, "not a valid"), ({"values": {}}, "not a valid"),
+    ({"id": "../demo"}, "no longer exists"), ({}, "boom"),
+])
+def test_a_plugin_that_fails(bridge, tmp_path, changes, reason):
+    add_plugin(tmp_path, "raise RuntimeError('boom')")
+    b = bridge("plugin")
+    b.send(job(**changes))
+    end = b.finish()
+    assert end["state"] == "failed" and reason in end["reason"]
+
+
+def test_a_plugin_is_stopped_with_its_tools(bridge, tmp_path):
+    pids = tmp_path / "pids"
+    add_plugin(tmp_path, "p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(120)']); "
+                         f"open({str(pids)!r}, 'w').write(str(p.pid)); p.wait()")
+    b = bridge("plugin")
+    b.send(job())
+    running = wait_for(pids)
+    b.send({"action": "stop"})
+    assert b.finish()["state"] == "cancelled"
+    assert_gone(running)
+
+
+@pytest.mark.parametrize("scenario, ai", [("ai", True), ("env", False)])
+def test_the_app_knows_when_ai_runs_instead(bridge, scenario, ai):
+    b = bridge(scenario)
+    b.send(request())
+    b.finish()
+    assert b.events[0]["ai"] is ai

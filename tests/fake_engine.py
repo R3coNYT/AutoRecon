@@ -60,6 +60,11 @@ def prepare():
             raise RuntimeError("boom")
         orchestrator._analyze_subdomain = analyze
 
+    if scenario == "ai":
+        os.environ.update(ENABLE_AI="true", OPENAI_API_KEY="sk-secret-123456")
+        import main
+        main.run_audit = lambda **options: {"base_dir": None, "json": None, "pdf": None, "ai": {}}
+
     if scenario == "no-nmap":
         orchestrator.nmap_service_scan = lambda *a, **k: ("[nmap_error] nmap was not found", "")
 
@@ -86,6 +91,10 @@ def prepare():
             return {"base_dir": None, "json": None, "pdf": None, "ai": None}
         main.run_audit = run_audit
 
+
+if scenario == "plugin":
+    from core import plugin_loader
+    plugin_loader.PLUGINS_DIR = results
 
 app_bridge.RESULTS_DIR = results
 app_bridge.main(prepare)

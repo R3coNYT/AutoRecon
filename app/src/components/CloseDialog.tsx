@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { message, useBackend } from "../lib/backend";
 
-/** Asks before closing the window during a scan. */
-export function CloseDialog() {
+/** Asks before closing the window while something is running. */
+export function CloseDialog({ scanning }: { scanning: boolean }) {
   const backend = useBackend();
   const dialog = useRef<HTMLDialogElement>(null);
   const [closing, setClosing] = useState(false);
@@ -27,8 +27,12 @@ export function CloseDialog() {
 
   return (
     <dialog ref={dialog} aria-labelledby="close-title" onCancel={(event) => closing && event.preventDefault()}>
-      <h2 id="close-title">Stop the scan and close?</h2>
-      <p>A scan is running. Closing AutoRecon stops it. Finished hosts are kept in a partial report.</p>
+      <h2 id="close-title">Stop the {scanning ? "scan" : "current task"} and close?</h2>
+      <p>
+        {scanning
+          ? "A scan is running. Closing AutoRecon stops it. Finished hosts are kept in a partial report."
+          : "A plugin or an installation is running. Closing AutoRecon stops it."}
+      </p>
       {error && <p className="error">{error}</p>}
       <div className="actions">
         <button className="button" autoFocus disabled={closing} onClick={() => dialog.current?.close()}>

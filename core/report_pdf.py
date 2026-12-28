@@ -58,7 +58,7 @@ def _load_personalization():
         # name
         name_file = base / "name.txt"
         if name_file.exists():
-            with open(name_file, "r", encoding="utf-8") as f:
+            with open(name_file, "r", encoding="utf-8-sig") as f:
                 name = f.read().strip()
 
     return logo_path, sign_path, name

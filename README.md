@@ -284,6 +284,22 @@ plugin_name/
 
 Plugins can be launched from the **Plugins menu** in the console.
 
+To run a plugin from the desktop app too, describe its form in `manifest.json` and add a `run_app` method to its class:
+
+```json
+"app": {
+  "action": "Ping",
+  "fields": [{ "name": "target", "label": "Host", "type": "target", "placeholder": "example.com" }]
+}
+```
+
+```python
+def run_app(self, values, log):
+    log(f"Pinging {values['target']}")   # shown live; raise an exception to report a failure
+```
+
+A field of type `target` only accepts an IP address, a domain or a range. Any other type is free text.
+
 Example included plugins:
 
 - mapping → network visualization

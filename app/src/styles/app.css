@@ -707,6 +707,16 @@ td > .tag:first-child,
 .failed .track i {
   background: var(--red);
 }
+.track em {
+  position: absolute;
+  top: -5px;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  font-style: normal;
+  white-space: nowrap;
+}
+.skipped .step-name,
+.skipped .step-name svg,
 .stopped .step-name,
 .stopped .step-name svg {
   color: var(--muted);
@@ -948,6 +958,8 @@ td > .tag:first-child,
 .output {
   margin: 0;
   min-height: 150px;
+  max-height: 44vh;
+  overflow: auto;
   padding: 14px;
   border-radius: 6px;
   background: var(--side);
@@ -988,6 +1000,18 @@ td > .tag:first-child,
 .engine p {
   margin-top: 4px;
   color: var(--soft);
+}
+
+.data .detail:hover {
+  background: none;
+}
+.data .detail > td {
+  padding-top: 0;
+  border-top: 0;
+  overflow-wrap: anywhere;
+}
+.data .detail .inline-form {
+  max-width: 460px;
 }
 
 /* First launch */

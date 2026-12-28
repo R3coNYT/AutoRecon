@@ -4,7 +4,8 @@ import { App } from "./App";
 import { Crash } from "./components/Crash";
 import { BackendContext, type Backend } from "./lib/backend";
 import { ReportView } from "./screens/Report";
-import type { EngineEvent, EngineStatus, Listing, Report } from "./lib/types";
+import * as mock from "./lib/mock";
+import type { EngineEvent, EngineStatus, JobEvent, Listing, Report, Tool } from "./lib/types";
 
 afterEach(cleanup);
 
@@ -50,8 +51,16 @@ it("shows why a port scan failed instead of claiming there are no ports", () => 
 
 const current: EngineStatus = { state: "current", version: "1.0.0", required: "1.0.0", path: "/opt/autorecon", canScan: true };
 
+const installed = (name: string): Tool => ({
+  name, usedFor: "", required: name === "Nmap", aiOnly: false, installed: true, version: "1.0", source: null, manual: null,
+});
+const absent = (name: string, source: string | null = "from github.com"): Tool => ({
+  ...installed(name), installed: false, version: null, source, manual: source ? null : "See its page",
+});
+
 async function openApp(options: { engine?: Partial<EngineStatus>; listing?: Listing; backend?: Partial<Backend> } = {}) {
   let send: (event: EngineEvent) => void = () => {};
+  let sendJob: (event: JobEvent) => void = () => {};
   let close = () => {};
   const backend = {
     sample: false,
@@ -62,6 +71,18 @@ async function openApp(options: { engine?: Partial<EngineStatus>; listing?: List
     startScan: vi.fn(async () => {}),
     watchScan: vi.fn(async (onEvent: typeof send) => void (send = onEvent)),
     stopScan: vi.fn(async () => {}),
+    startJob: vi.fn(async () => {}),
+    watchJob: vi.fn(async (onEvent: typeof sendJob) => void (sendJob = onEvent)),
+    stopJob: vi.fn(async () => {}),
+    readSettings: vi.fn(async () => ({ ...mock.settings, name: "" })),
+    saveSettings: vi.fn(async () => mock.settings),
+    chooseImage: vi.fn(async () => null),
+    listTools: vi.fn(async () => [installed("Nmap"), installed("masscan"), installed("httpx"), installed("nuclei")]),
+    listPlugins: vi.fn(async () => mock.plugins),
+    listMaps: vi.fn(async () => [] as typeof mock.maps),
+    attachMap: vi.fn(async () => mock.maps),
+    openMap: vi.fn(async () => {}),
+    openPluginsFolder: vi.fn(async () => {}),
     onCloseRequested: vi.fn(async (callback: () => void) => ((close = callback), () => {})),
     quit: vi.fn(async () => {}),
     ...options.backend,
@@ -70,6 +91,7 @@ async function openApp(options: { engine?: Partial<EngineStatus>; listing?: List
   return {
     backend,
     emit: (...events: EngineEvent[]) => act(async () => events.forEach((event) => send(event))),
+    emitJob: (...events: JobEvent[]) => act(async () => events.forEach((event) => sendJob(event))),
     requestClose: () => act(async () => close()),
   };
 }
@@ -142,8 +164,7 @@ it("shows no sample data in the real app", async () => {
   await openApp();
   for (const name of ["Plugins", "Settings", "Tools"]) {
     await click(name);
-    expect(document.querySelector("main")!.textContent).toMatch(/yet/);
-    expect(document.querySelector("main")!.textContent).not.toMatch(/acme|whois/);
+    expect(document.querySelector("main")!.textContent).not.toMatch(/203\.0\.113|Example Security|Sample/);
   }
 });
 
@@ -191,4 +212,151 @@ it("offers to reload when the interface breaks", () => {
   render(<Crash><Broken /></Crash>);
   expect(screen.getByRole("button", { name: "Reload" })).toBeTruthy();
   vi.restoreAllMocks();
+});
+
+const type = (label: string | RegExp, value: string) =>
+  fireEvent.change(screen.getByLabelText(label), { target: { value } });
+
+it("saves only what changed, and never shows a saved key", async () => {
+  const saved = { ...mock.settings, shodanKey: true };
+  const saveSettings = vi.fn(async () => ({ ...saved, nmapMode: "full" as const }));
+  const { backend } = await openApp({ backend: { readSettings: async () => saved, saveSettings } });
+  await click("Settings");
+  expect(screen.getByRole("button", { name: "Save settings" }).hasAttribute("disabled")).toBe(true);
+  expect(screen.getByLabelText<HTMLInputElement>("API key").value).toBe("");
+  fireEvent.click(screen.getByLabelText(/^Full/));
+  type("API key", "new-key");
+  await click("Save settings");
+  expect(backend.saveSettings).toHaveBeenCalledWith({ nmapMode: "full", shodanKey: "new-key" });
+  expect(screen.getByLabelText<HTMLInputElement>("API key").value).toBe("");
+  await click("Remove");
+  await click("Save settings");
+  expect(backend.saveSettings).toHaveBeenLastCalledWith({ shodanKey: "" });
+  await click("New scan");
+});
+
+it("keeps what was typed when settings cannot be saved", async () => {
+  await openApp({ backend: { saveSettings: () => Promise.reject("Disk full") } });
+  await click("Settings");
+  type("Name", "ACME");
+  await click("Save settings");
+  expect(screen.getByRole("alert").textContent).toBe("Disk full");
+  expect(screen.getByLabelText<HTMLInputElement>("Name").value).toBe("ACME");
+});
+
+it("turns the AI scan on only once its risk was accepted", async () => {
+  const { backend } = await openApp();
+  await click("Settings");
+  fireEvent.click(screen.getByLabelText(/Let ChatGPT/));
+  expect(screen.getByRole("button", { name: "Save settings" }).hasAttribute("disabled")).toBe(true);
+  await click("I understand, turn on");
+  await click("Save settings");
+  expect(backend.saveSettings).toHaveBeenCalledWith({ ai: true });
+});
+
+it("starts from the port scan of the settings", async () => {
+  const readSettings = async () => ({ ...mock.settings, nmapMode: "custom" as const, nmapArgs: "-sV" });
+  const { backend } = await openApp({ backend: { readSettings } });
+  type("Target", "10.0.0.5");
+  await click("Start scan");
+  expect(backend.startScan).toHaveBeenCalledWith(expect.objectContaining({ nmapMode: "custom", nmapArgs: "-sV" }));
+});
+
+it.each([[true, /ChatGPT will run/], [false, /no OpenAI key/]])("announces the AI scan (key: %s)", async (openaiKey, text) => {
+  await openApp({ backend: { readSettings: async () => ({ ...mock.settings, ai: true, openaiKey }) } });
+  expect(screen.getByText(text)).toBeTruthy();
+  expect(screen.queryByText("Crawl pages") === null).toBe(openaiKey);
+});
+
+it("announces the steps skipped for lack of a tool", async () => {
+  const listTools = async () => [installed("Nmap"), absent("nuclei"), absent("gobuster")];
+  await openApp({ backend: { listTools } });
+  const bar = () => document.querySelector(".action-bar")!.textContent;
+  expect(bar()).toContain("2 steps will be skipped: nuclei, gobuster not installed.");
+  fireEvent.click(screen.getByLabelText(/Hidden directories/));
+  expect(bar()).toContain("1 step will be skipped: nuclei not installed.");
+  expect(screen.getByLabelText("2 missing")).toBeTruthy();
+});
+
+it("does not scan without Nmap", async () => {
+  await openApp({ backend: { listTools: async () => [absent("Nmap")] } });
+  expect(screen.getByText(/Nmap is not installed/)).toBeTruthy();
+  expect(screen.getByRole("button", { name: "Start scan" }).hasAttribute("disabled")).toBe(true);
+});
+
+it("installs a tool on request, then checks again", async () => {
+  const listTools = vi.fn(async () => [installed("Nmap"), absent("httpx"), absent("gobuster"), absent("theHarvester", null)]);
+  const { backend, emitJob } = await openApp({ backend: { listTools } });
+  await click(/^Tools/);
+  expect(screen.queryByRole("button", { name: "Install theHarvester" })).toBeNull();
+  await click("Install httpx");
+  const job = { action: "install" as const, tool: "httpx" };
+  expect(backend.startJob).toHaveBeenCalledWith(job);
+  await emitJob({ type: "requested", request: job }, { type: "log", text: "40%" });
+  expect(screen.getByRole("status").textContent).toContain("40%");
+  expect(screen.getByRole("button", { name: "Install gobuster" }).hasAttribute("disabled")).toBe(true);
+  await emitJob({ type: "finished", state: "failed", reason: "The download failed" });
+  expect(screen.getByRole("alert").textContent).toBe("The download failed");
+  expect(listTools).toHaveBeenCalledTimes(2);
+});
+
+it("runs a plugin with live output and stops it", async () => {
+  const { backend, emitJob } = await openApp();
+  await click("Plugins");
+  await click(/^Ping/);
+  type("Host", "bad host");
+  expect(screen.getByRole("alert")).toBeTruthy();
+  type("Host", " example.com ");
+  await click("Ping");
+  const job = { action: "plugin" as const, id: "ping", values: { target: "example.com" } };
+  expect(backend.startJob).toHaveBeenCalledWith(job);
+  await emitJob({ type: "requested", request: job }, { type: "log", text: "<b>Reply</b>" });
+  expect(screen.getByLabelText("Output").textContent).toBe("<b>Reply</b>");
+  await click("Stop");
+  expect(backend.stopJob).toHaveBeenCalled();
+  await emitJob({ type: "stopping" }, { type: "lost", detail: "" });
+  expect(screen.getByText("Stopped.")).toBeTruthy();
+});
+
+it("shows plugins that only run in the CLI, and broken ones", async () => {
+  const broken = { ...mock.plugins[2], id: "broken", name: "Broken", error: "Bad manifest" };
+  await openApp({ backend: { listPlugins: async () => [...mock.plugins, broken] } });
+  await click("Plugins");
+  await click(/whois/);
+  expect(screen.getByText(/only runs in the CLI/)).toBeTruthy();
+  await click(/Broken/);
+  expect(screen.getByRole("alert").textContent).toBe("Bad manifest");
+});
+
+it("warns before replacing a map, and adds maps to reports", async () => {
+  let maps = mock.maps;
+  const attachMap = vi.fn(async (id: string, report: string) =>
+    (maps = maps.map((map) => (map.id === id ? { ...map, attached: [report] } : map))));
+  const listMaps = async () => mock.maps;
+  const { backend } = await openApp({ backend: { listMaps, attachMap } });
+  await click("Plugins");
+  type("Target", "10.0.0.0/24");
+  expect(screen.getByRole("button", { name: "Start mapping" })).toBeTruthy();
+  type("Target", "203.0.113.0/24");
+  expect(screen.getByText(/will be erased/)).toBeTruthy();
+  await click("Replace map");
+  expect(backend.startJob).toHaveBeenCalledWith({ action: "map", client: "acme", target: "203.0.113.0/24", replace: true });
+
+  // Same target: straight to its report. Otherwise the user picks one
+  await act(async () => void fireEvent.click(screen.getAllByRole("button", { name: "Add to report PDF" })[0]));
+  expect(attachMap).toHaveBeenCalledWith("acme/203.0.113.0_24", "203.0.113.0_24");
+  await click("Add to report PDF");
+  expect(attachMap).toHaveBeenCalledTimes(1);
+  await click("Add to this report");
+  expect(attachMap).toHaveBeenLastCalledWith("internal-lab/192.168.56.0_24", "192.168.56.20");
+  expect(screen.getAllByRole("button", { name: "Added to report" })).toHaveLength(2);
+});
+
+it("uses neither plugins nor settings with an outdated engine", async () => {
+  const { backend } = await openApp({ engine: { state: "outdated", version: null, canScan: false } });
+  for (const name of ["Plugins", "Settings"]) {
+    await click(name);
+    expect(screen.getByText(/needs version 1\.0\.0/)).toBeTruthy();
+  }
+  for (const call of [backend.readSettings, backend.listTools, backend.listPlugins]) expect(call).not.toHaveBeenCalled();
 });

@@ -3,6 +3,7 @@ from contextlib import contextmanager
 import logging
 
 from core import events
+from core.tools import missing_tool
 
 log = logging.getLogger("recon-audit")
 
@@ -34,6 +35,11 @@ def step_timer(step_name: str, host=None, step=None):
     elapsed = round(time.time() - start, 2)
     log.info("✔ %s finished in %ss", step_name, elapsed)
     if current.reason is None:
-        emit("done")
+        # The checks return nothing when their tool is missing, which must not look like a clean result
+        tool = step and missing_tool(step)
+        if tool:
+            emit("skipped", reason=f"{tool} is not installed")
+        else:
+            emit("done")
     else:
         emit("failed", reason=current.reason)

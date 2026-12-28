@@ -91,9 +91,27 @@ impl Engine {
         }
     }
 
+    pub fn plugins(&self) -> PathBuf {
+        self.root.join("plugins")
+    }
+
+    pub fn maps(&self) -> PathBuf {
+        self.root.join("plugins/mapping/results")
+    }
+
+    /// Runs a scan or a job, with live events.
     pub fn bridge(&self) -> Command {
+        self.module("core.app_bridge")
+    }
+
+    /// Answers one short request.
+    pub fn api(&self) -> Command {
+        self.module("core.app_api")
+    }
+
+    fn module(&self, name: &str) -> Command {
         let mut command = Command::new(self.python());
-        command.args(["-m", "core.app_bridge"]).current_dir(&self.root);
+        command.args(["-m", name]).current_dir(&self.root);
         command
     }
 }

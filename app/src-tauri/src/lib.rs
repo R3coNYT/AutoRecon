@@ -2,6 +2,7 @@
 
 pub mod engine;
 pub mod process;
+pub mod query;
 pub mod results;
 pub mod scan;
 
@@ -10,8 +11,10 @@ use scan::Scan;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
+use std::time::Duration;
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
+use tauri_plugin_dialog::DialogExt;
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -21,6 +24,67 @@ struct ScanRequest {
     nmap_mode: String,
     nmap_args: String,
     options: BTreeMap<String, bool>,
+}
+
+/// What runs besides scans: a plugin, a map or the installation of a tool.
+#[derive(Clone, Default)]
+struct Job(Scan);
+
+#[derive(Deserialize, Serialize)]
+#[serde(tag = "action", rename_all = "camelCase", deny_unknown_fields)]
+enum JobRequest {
+    Plugin { id: String, values: BTreeMap<String, String> },
+    Map { client: String, target: String, replace: bool },
+    Install { tool: String },
+}
+
+/// Only what changes. An API key goes to the engine and never comes back.
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SettingsChanges {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    nmap_mode: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    nmap_args: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    shodan_key: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ai: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    openai_key: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    language: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum ImageKind {
+    Logo,
+    Sign,
+}
+
+/// Refuse to run an engine this app does not know.
+fn ready(engine: &Engine) -> Result<(), String> {
+    let status = engine.status();
+    if status.can_scan {
+        return Ok(());
+    }
+    Err(match status.state {
+        EngineState::Newer => "The engine is newer than this app. Update the app first.",
+        EngineState::Outdated => "The engine must be updated first.",
+        _ => "The engine is not fully installed.",
+    }
+    .into())
+}
+
+async fn ask(engine: &Engine, request: Value) -> Result<Value, String> {
+    ready(engine)?;
+    let mut api = engine.api();
+    background(move || query::ask(&mut api, &request, Duration::from_secs(120))).await?
 }
 
 /// Run file or process work away from the interface thread.
@@ -63,15 +127,7 @@ async fn open_item(engine: State<'_, Engine>, id: String, file: Option<String>) 
 
 #[tauri::command]
 async fn start_scan(engine: State<'_, Engine>, scan: State<'_, Scan>, request: ScanRequest) -> Result<(), String> {
-    let status = engine.status();
-    if !status.can_scan {
-        return Err(match status.state {
-            EngineState::Newer => "The engine is newer than this app. Update the app to scan.",
-            EngineState::Outdated => "The engine must be updated before scanning.",
-            _ => "The engine is not fully installed.",
-        }
-        .into());
-    }
+    ready(&engine)?;
     let mut request = serde_json::to_value(request).map_err(|e| e.to_string())?;
     request["action"] = json!("scan");
     let (scan, mut bridge) = (scan.inner().clone(), engine.bridge());
@@ -90,11 +146,100 @@ fn stop_scan(scan: State<Scan>) {
     scan.stop();
 }
 
-/// Called once the user confirmed that closing stops the scan.
 #[tauri::command]
-async fn quit(app: AppHandle, scan: State<'_, Scan>) -> Result<(), String> {
-    let scan = scan.inner().clone();
-    background(move || scan.stop_and_wait()).await?;
+async fn start_job(engine: State<'_, Engine>, job: State<'_, Job>, request: JobRequest) -> Result<(), String> {
+    ready(&engine)?;
+    let request = serde_json::to_value(request).map_err(|e| e.to_string())?;
+    let (job, mut bridge) = (job.0.clone(), engine.bridge());
+    background(move || job.start(&mut bridge, &request)).await?
+}
+
+#[tauri::command]
+fn watch_job(job: State<Job>, channel: Channel<Value>) {
+    job.0.watch(Box::new(move |event| {
+        let _ = channel.send(event.clone());
+    }));
+}
+
+#[tauri::command]
+fn stop_job(job: State<Job>) {
+    job.0.stop();
+}
+
+#[tauri::command]
+async fn read_settings(engine: State<'_, Engine>) -> Result<Value, String> {
+    ask(&engine, json!({ "action": "settings" })).await
+}
+
+#[tauri::command]
+async fn save_settings(engine: State<'_, Engine>, changes: SettingsChanges) -> Result<Value, String> {
+    ask(&engine, json!({ "action": "saveSettings", "changes": changes })).await
+}
+
+/// Let the user pick the logo or the signature of the reports. Returns null if they cancel.
+#[tauri::command]
+async fn choose_image(app: AppHandle, engine: State<'_, Engine>, kind: ImageKind) -> Result<Value, String> {
+    ready(&engine)?;
+    let mut dialog = app.dialog().file().add_filter("PNG or JPEG image", &["png", "jpg", "jpeg"]);
+    if let Some(window) = app.get_webview_window("main") {
+        dialog = dialog.set_parent(&window);
+    }
+    let Some(file) = background(move || dialog.blocking_pick_file()).await? else { return Ok(Value::Null) };
+    let path = file.into_path().map_err(|e| e.to_string())?;
+    let path = path.to_str().ok_or("The name of this file cannot be read.")?;
+    ask(&engine, json!({ "action": "setImage", "kind": kind, "path": path })).await
+}
+
+#[tauri::command]
+async fn list_tools(engine: State<'_, Engine>) -> Result<Value, String> {
+    ask(&engine, json!({ "action": "tools" })).await
+}
+
+#[tauri::command]
+async fn list_plugins(engine: State<'_, Engine>) -> Result<Value, String> {
+    ask(&engine, json!({ "action": "plugins" })).await
+}
+
+#[tauri::command]
+async fn list_maps(engine: State<'_, Engine>) -> Result<Value, String> {
+    ask(&engine, json!({ "action": "maps" })).await
+}
+
+#[tauri::command]
+async fn attach_map(engine: State<'_, Engine>, map: String, report: String) -> Result<Value, String> {
+    ask(&engine, json!({ "action": "attachMap", "map": map, "report": report })).await
+}
+
+/// Open the page of a map in the browser. It runs scripts, so it never opens inside the app.
+#[tauri::command]
+async fn open_map(engine: State<'_, Engine>, id: String) -> Result<(), String> {
+    let folder = engine.maps();
+    background(move || {
+        let page = results::resolve(&folder, &id, Some("topology.html"))?;
+        tauri_plugin_opener::open_path(&page, None::<&str>).map_err(|e| format!("Could not open it: {e}"))
+    })
+    .await?
+}
+
+#[tauri::command]
+async fn open_plugins_folder(engine: State<'_, Engine>) -> Result<(), String> {
+    let folder = engine.plugins();
+    background(move || {
+        tauri_plugin_opener::open_path(&folder, None::<&str>).map_err(|e| format!("Could not open it: {e}"))
+    })
+    .await?
+}
+
+/// Called once the user confirmed that closing stops what is running.
+#[tauri::command]
+async fn quit(app: AppHandle, scan: State<'_, Scan>, job: State<'_, Job>) -> Result<(), String> {
+    let (scan, job) = (scan.inner().clone(), job.0.clone());
+    background(move || {
+        scan.stop();
+        job.stop_and_wait();
+        scan.stop_and_wait();
+    })
+    .await?;
     app.exit(0);
     Ok(())
 }
@@ -107,11 +252,13 @@ pub fn run() {
                 let _ = window.set_focus();
             }
         }))
+        .plugin(tauri_plugin_dialog::init())
         .manage(Engine::locate())
         .manage(Scan::default())
+        .manage(Job::default())
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
-                if window.state::<Scan>().is_running() {
+                if window.state::<Scan>().is_running() || window.state::<Job>().0.is_running() {
                     api.prevent_close();
                     let _ = window.emit("close-requested", ());
                 }
@@ -125,8 +272,43 @@ pub fn run() {
             start_scan,
             watch_scan,
             stop_scan,
+            start_job,
+            watch_job,
+            stop_job,
+            read_settings,
+            save_settings,
+            choose_image,
+            list_tools,
+            list_plugins,
+            list_maps,
+            attach_map,
+            open_map,
+            open_plugins_folder,
             quit
         ])
         .run(tauri::generate_context!())
         .expect("the window could not be created");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_interface_can_only_ask_for_known_jobs() {
+        let job = |request: Value| serde_json::from_value::<JobRequest>(request).map(|job| json!(job));
+        let install = json!({ "action": "install", "tool": "httpx" });
+        assert_eq!(job(install.clone()).unwrap(), install);
+        assert!(job(json!({ "action": "plugin", "id": "ping", "values": { "target": "a" } })).is_ok());
+        assert!(job(json!({ "action": "scan", "target": "a" })).is_err());
+        assert!(job(json!({ "action": "install", "tool": "httpx", "url": "http://a" })).is_err());
+        assert!(job(json!({ "action": "map", "client": "a", "target": "b" })).is_err(), "replacing is explicit");
+    }
+
+    #[test]
+    fn only_changed_settings_are_sent() {
+        let changes: SettingsChanges = serde_json::from_value(json!({ "ai": false, "openaiKey": "" })).unwrap();
+        assert_eq!(json!(changes), json!({ "ai": false, "openaiKey": "" }));
+        assert!(serde_json::from_value::<SettingsChanges>(json!({ "PATH": "x" })).is_err());
+    }
 }

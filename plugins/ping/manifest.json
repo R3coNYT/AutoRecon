@@ -4,5 +4,11 @@
   "author": "R3coN",
   "version": "1.0",
   "entry": "ping.py",
-  "class": "Plugin"
+  "class": "Plugin",
+  "app": {
+    "action": "Ping",
+    "fields": [
+      { "name": "target", "label": "Host", "type": "target", "placeholder": "example.com" }
+    ]
+  }
 }

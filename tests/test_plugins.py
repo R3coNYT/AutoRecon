@@ -43,3 +43,15 @@ def test_mapping_without_menu(monkeypatch, tmp_path):
         runner.map_target(tmp_path, "..", Path("plugins/mapping"))
     with pytest.raises(ValueError):
         runner.map_target(tmp_path, "-iL", Path("plugins/mapping"))
+
+
+def test_a_host_cannot_add_code_to_the_map(monkeypatch, tmp_path):
+    load("Mapping")
+    from html_map import generate_html_map
+    asset = {"ip": "10.0.0.1", "zone": "LAN", "classification": "</script><script>alert(1)</script>%EDGES%",
+             "risk_score": 1, "services": [], "hostname": "<b>"}
+    generate_html_map([asset], tmp_path, Path("plugins/mapping"), {}, {"items": [asset]}, [])
+    page = (tmp_path / "topology.html").read_text("utf-8")
+    assert "<script>alert(1)" not in page and "\\u003cscript\\u003ealert(1)" in page
+    assert page.count("</script>") == Path("plugins/mapping/templates/topology_template.html").read_text(
+        "utf-8").count("</script>")

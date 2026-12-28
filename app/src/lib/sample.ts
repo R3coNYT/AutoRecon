@@ -1,12 +1,28 @@
 import type { Backend } from "./backend";
+import * as mock from "./mock";
 import { reports } from "./mock";
 import { simulateScan } from "./simulator";
-import type { EngineEvent } from "./types";
+import type { EngineEvent, JobEvent, JobRequest } from "./types";
 
 /** Stands in for the shell in a browser. */
 export function createSampleBackend(): Backend {
   let send: (event: EngineEvent) => void = () => {};
   let stop = () => {};
+  let sendJob: (event: JobEvent) => void = () => {};
+  let jobTimer: ReturnType<typeof setInterval>;
+  let { settings, tools, maps } = mock;
+
+  const endJob = (request: JobRequest) => {
+    if (request.action === "install")
+      tools = tools.map((tool) => (tool.name === request.tool ? { ...tool, installed: true, version: "1.0.0" } : tool));
+    if (request.action === "map") {
+      const id = `${request.client}/${request.target.replace("/", "_")}`;
+      const made = { id, client: request.client, target: request.target, hosts: 3, generatedAt: Date.now() };
+      maps = [{ ...made, reports: [], attached: [] }, ...maps.filter((map) => map.id !== id)];
+    }
+    sendJob({ type: "finished", state: "completed" });
+  };
+
   return {
     sample: true,
     engineStatus: async () => ({
@@ -28,6 +44,44 @@ export function createSampleBackend(): Backend {
       send = onEvent;
     },
     stopScan: async () => stop(),
+    startJob: async (request) => {
+      let count = 0;
+      sendJob({ type: "requested", request });
+      jobTimer = setInterval(() => {
+        count += 1;
+        sendJob({ type: "log", text: request.action === "install" ? `${count * 25}%` : `Reply ${count}: time=${11 + count}ms` });
+        if (count < 4) return;
+        clearInterval(jobTimer);
+        endJob(request);
+      }, 450);
+    },
+    watchJob: async (onEvent) => {
+      sendJob = onEvent;
+    },
+    stopJob: async () => {
+      clearInterval(jobTimer);
+      sendJob({ type: "finished", state: "cancelled" });
+    },
+    readSettings: async () => settings,
+    saveSettings: async ({ shodanKey, openaiKey, ...changes }) =>
+      (settings = {
+        ...settings,
+        ...changes,
+        shodanKey: shodanKey === undefined ? settings.shodanKey : !!shodanKey,
+        openaiKey: openaiKey === undefined ? settings.openaiKey : !!openaiKey,
+      }),
+    chooseImage: async (kind) => (settings = { ...settings, images: { ...settings.images, [kind]: true } }),
+    listTools: async () => tools,
+    listPlugins: async () => mock.plugins,
+    listMaps: async () => maps,
+    attachMap: async (id, report) =>
+      (maps = maps.map((map) => (map.id === id ? { ...map, attached: [report] } : map))),
+    openMap: async () => {
+      throw new Error("Sample data has no real file.");
+    },
+    openPluginsFolder: async () => {
+      throw new Error("Sample data has no real file.");
+    },
     onCloseRequested: async () => () => {},
     quit: async () => {},
   };

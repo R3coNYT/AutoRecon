@@ -19,12 +19,14 @@ const STEP_ICON = {
   running: <LoaderCircle size={14} className="spin" />,
   done: <Check size={14} />,
   failed: <X size={14} />,
+  skipped: <Minus size={14} />,
   stopped: <Minus size={14} />,
 };
 const STEP_LABEL: Record<StepState, string> = {
   running: "running",
   done: "done",
   failed: "failed",
+  skipped: "skipped",
   stopped: "stopped",
 };
 
@@ -70,14 +72,18 @@ function Waterfall({ host, elapsed }: { host: Host; elapsed: number }) {
                 </span>
               </span>
               <span className="track">
-                <i
-                  style={{
-                    left: `${(step.start / span) * 100}%`,
-                    width: `${(Math.max(0, until - step.start) / span) * 100}%`,
-                  }}
-                />
+                {step.state === "skipped" ? (
+                  <em aria-hidden="true">{step.reason}</em>
+                ) : (
+                  <i
+                    style={{
+                      left: `${(step.start / span) * 100}%`,
+                      width: `${(Math.max(0, until - step.start) / span) * 100}%`,
+                    }}
+                  />
+                )}
               </span>
-              <time>{duration(until - step.start)}</time>
+              <time>{step.state === "skipped" ? "Skipped" : duration(until - step.start)}</time>
             </li>
           );
         })}
@@ -115,8 +121,10 @@ export function LiveScan(props: { scan: ScanState; onStop: () => void; onReport:
             <time>{duration(scan.elapsed)}</time>
             <span>{scan.request?.client}</span>
             <span>
-              Nmap {mode}
-              {scan.request?.nmapMode === "custom" && scan.request.nmapArgs && <code> {scan.request.nmapArgs}</code>}
+              {scan.ai ? "AI scan" : `Nmap ${mode}`}
+              {!scan.ai && scan.request?.nmapMode === "custom" && scan.request.nmapArgs && (
+                <code> {scan.request.nmapArgs}</code>
+              )}
             </span>
           </>
         }
@@ -188,7 +196,7 @@ export function LiveScan(props: { scan: ScanState; onStop: () => void; onReport:
           {host ? (
             <Waterfall host={host} elapsed={scan.elapsed} />
           ) : (
-            <p className="empty">{!active ? "No step was run." : scan.outputDir ? "Looking for hosts…" : "Starting the engine…"}</p>
+            <p className="empty">{scan.ai ? "ChatGPT runs this scan. Its commands are in the log." : !active ? "No step was run." : scan.outputDir ? "Looking for hosts…" : "Starting the engine…"}</p>
           )}
           <section className="logs" aria-label="Log">
             <div className="logs-bar">

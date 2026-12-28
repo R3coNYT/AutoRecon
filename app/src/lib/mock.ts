@@ -1,4 +1,4 @@
-import type { Report } from "./types";
+import type { NetworkMap, Plugin, Report, Settings, Tool } from "./types";
 
 /** Sample data for the browser (npm run dev): invented reports on reserved domains and addresses. */
 const files: Report["files"] = [
@@ -128,24 +128,78 @@ export const reports: Report[] = [
   },
 ];
 
-export interface Tool {
-  name: string;
-  version: string | null;
-  usedFor: string;
-  required?: boolean;
-  manual?: string;
-}
+const tool = (name: string, usedFor: string, version: string | null, more: Partial<Tool> = {}): Tool => ({
+  name,
+  usedFor,
+  version,
+  installed: !!version,
+  required: false,
+  aiOnly: false,
+  source: version ? null : "19 MB from github.com",
+  manual: null,
+  ...more,
+});
 
 export const tools: Tool[] = [
-  { name: "Nmap", version: "7.95", usedFor: "Ports and services", required: true },
-  { name: "masscan", version: "1.3.2", usedFor: "Fast port discovery" },
-  { name: "httpx", version: "1.9.0", usedFor: "Web service detection" },
-  { name: "nuclei", version: "3.7.1", usedFor: "Known vulnerabilities" },
-  { name: "sqlmap", version: "1.10", usedFor: "SQL injection" },
-  { name: "Sublist3r", version: "1.1", usedFor: "Subdomains" },
-  { name: "arjun", version: null, usedFor: "Hidden parameters" },
-  { name: "gowitness", version: null, usedFor: "Screenshots" },
-  { name: "gobuster", version: "3.8", usedFor: "Hidden directories" },
-  { name: "Chromium", version: "143", usedFor: "DOM XSS" },
-  { name: "theHarvester", version: null, usedFor: "Emails and public hosts", manual: "Install it from its project page, then check again." },
+  tool("Nmap", "Ports and services", "7.95", { required: true }),
+  tool("masscan", "Fast port discovery", "1.3.2"),
+  tool("httpx", "Web service detection", "1.9.0"),
+  tool("nuclei", "Known vulnerabilities", "3.7.1"),
+  tool("sqlmap", "SQL injection", "1.10.12"),
+  tool("Sublist3r", "Subdomains", null, { installed: true, source: null }),
+  tool("arjun", "Hidden parameters", null, { source: "from pypi.org" }),
+  tool("gowitness", "Screenshots", null, { source: "48 MB from github.com" }),
+  tool("gobuster", "Hidden directories", "3.8.2"),
+  tool("Chromium", "DOM XSS", null, { installed: true, source: null }),
+  tool("theHarvester", "Emails and public hosts", null, {
+    source: null,
+    manual: "Follow the instructions of github.com/laramies/theHarvester, then check again.",
+  }),
+  tool("sslscan", "AI scans", null, { aiOnly: true, source: "3 MB from github.com" }),
+];
+
+export const settings: Settings = {
+  nmapMode: "auto",
+  nmapArgs: "",
+  shodanKey: false,
+  ai: false,
+  openaiKey: false,
+  model: "gpt-4o",
+  language: "english",
+  name: "Example Security",
+  images: { logo: true, sign: false },
+};
+
+export const plugins: Plugin[] = [
+  { id: "mapping", name: "Mapping", description: "Hosts, services and network topology", form: null, screen: "mapping", error: null },
+  {
+    id: "ping",
+    name: "Ping",
+    description: "Check that a host answers",
+    form: { action: "Ping", fields: [{ name: "target", label: "Host", type: "target", placeholder: "example.com" }] },
+    screen: null,
+    error: null,
+  },
+  { id: "whois-lookup", name: "whois-lookup", description: "Added by you", form: null, screen: null, error: null },
+];
+
+export const maps: NetworkMap[] = [
+  {
+    id: "acme/203.0.113.0_24",
+    client: "acme",
+    target: "203.0.113.0/24",
+    hosts: 14,
+    generatedAt: Date.parse("2026-12-18T10:30:00"),
+    reports: ["203.0.113.0_24", "shop.acme.example"],
+    attached: [],
+  },
+  {
+    id: "internal-lab/192.168.56.0_24",
+    client: "internal-lab",
+    target: "192.168.56.0/24",
+    hosts: 5,
+    generatedAt: Date.parse("2026-11-27T09:40:00"),
+    reports: ["192.168.56.20"],
+    attached: [],
+  },
 ];
