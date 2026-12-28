@@ -5,6 +5,14 @@ from rich.console import Console
 console = Console()
 
 
+def _script_json(value) -> str:
+    """JSON for a <script>. What describes a scanned host must not end the script or be replaced below."""
+    text = json.dumps(value)
+    for char in "<>&%":
+        text = text.replace(char, f"\\u{ord(char):04x}")
+    return text
+
+
 def generate_html_map(
     assets:       list,
     output_dir:   Path,
@@ -167,12 +175,12 @@ def generate_html_map(
     html_content = template_file.read_text("utf-8")
     html_content = (
         html_content
-        .replace("%NODES%",        json.dumps(nodes))
-        .replace("%EDGES%",        json.dumps(edges))
-        .replace("%EXPOSURE%",     json.dumps(exposure))
-        .replace("%CRITICALITY%",  json.dumps(criticality))
-        .replace("%ATTACK_PATHS%", json.dumps(attack_paths))
-        .replace("%TRACE_PATHS%",  json.dumps(trace_paths))
+        .replace("%NODES%",        _script_json(nodes))
+        .replace("%EDGES%",        _script_json(edges))
+        .replace("%EXPOSURE%",     _script_json(exposure))
+        .replace("%CRITICALITY%",  _script_json(criticality))
+        .replace("%ATTACK_PATHS%", _script_json(attack_paths))
+        .replace("%TRACE_PATHS%",  _script_json(trace_paths))
         .replace("%CRIT_CRITICAL%", str(criticality.get("critical", 0)))
         .replace("%CRIT_HIGH%",    str(criticality.get("high", 0)))
         .replace("%CRIT_MEDIUM%",  str(criticality.get("medium", 0)))

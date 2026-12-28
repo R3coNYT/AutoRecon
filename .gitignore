@@ -9,3 +9,22 @@ __pycache__/
 # Output directories
 output/
 results/
+
+# Engine state (locks, updates, programs that use it)
+.locks/
+.update/
+.download/
+engine.json
+/python/
+
+# Desktop app
+app/node_modules/
+app/dist/
+app/src-tauri/target/
+app/src-tauri/gen/
+
+# Development engine environment
+autorecon_env/
+
+# Tools installed by the desktop app
+bin/

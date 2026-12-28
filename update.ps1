@@ -41,7 +41,8 @@ function Find-InstallDir {
         "C:\Tools\AutoRecon"
     )
     foreach ($dir in $candidates) {
-        if ($dir -and (Test-Path "$dir\AutoRecon.py") -and (Test-Path "$dir\.git")) {
+        if ($dir -and (Test-Path "$dir\AutoRecon.py") -and
+            ((Test-Path "$dir\.git") -or (Test-Path "$dir\core\orchestrator.py"))) {
             return $dir
         }
     }
@@ -58,6 +59,34 @@ function Assert-Git {
         Write-Err "Install Git for Windows: https://git-scm.com/download/win"
         exit 1
     }
+}
+
+# --- Engine shared with the desktop app ---------------------------------------
+# The app installs the same engine without git: connect it to the repository.
+
+function Connect-Repository {
+    param([string]$InstallDir)
+
+    if (Test-Path "$InstallDir\.git") { return }
+    Write-Info "Engine installed by the desktop app - connecting it to GitHub"
+    Invoke-Git @("-C", $InstallDir, "init", "-q") | Out-Null
+    Invoke-Git @("-C", $InstallDir, "symbolic-ref", "HEAD", "refs/heads/main") | Out-Null
+    Invoke-Git @("-C", $InstallDir, "remote", "add", "origin", "https://github.com/R3coNYT/AutoRecon.git") | Out-Null
+}
+
+function Assert-Idle {
+    param([string]$InstallDir)
+
+    $python = Join-Path $InstallDir "autorecon_env\Scripts\python.exe"
+    if (-not (Test-Path "$InstallDir\core\install.py") -or -not (Test-Path $python)) { return }
+    Set-Location $InstallDir
+    & $python -m core.install idle
+    if ($LASTEXITCODE -ne 0) { exit 1 }
+}
+
+function ConvertTo-Version {
+    param([string]$Text)
+    try { return [version]$Text.Trim() } catch { return [version]"0.0.0" }
 }
 
 # --- Preserve / restore user customisations ----------------------------------
@@ -94,7 +123,7 @@ function Restore-UserData {
         # Ensure directory still exists (git checkout won't delete it, but be safe)
         $nameDir = Split-Path -Parent $namePath
         if (-not (Test-Path $nameDir)) { New-Item -ItemType Directory -Path $nameDir -Force | Out-Null }
-        [System.IO.File]::WriteAllText($namePath, $script:SavedNameContent, [System.Text.Encoding]::UTF8)
+        [System.IO.File]::WriteAllText($namePath, $script:SavedNameContent)  # UTF-8 without BOM
         Write-Ok "Restored personalize_pdf/name.txt"
     }
 }
@@ -137,7 +166,11 @@ function Update-Code {
         }
     }
 
-    $localHash  = (Get-GitOutput @("rev-parse", "HEAD")        | Select-Object -First 1).Trim()
+    # Empty when the desktop app installed the engine
+    $localHash = ""
+    if (Invoke-Git @("rev-parse", "-q", "--verify", "HEAD")) {
+        $localHash = (Get-GitOutput @("rev-parse", "HEAD") | Select-Object -First 1).Trim()
+    }
     $remoteHash = (Get-GitOutput @("rev-parse", "origin/main") | Select-Object -First 1).Trim()
 
     if ($localHash -eq $remoteHash) {
@@ -146,14 +179,27 @@ function Update-Code {
         return $false
     }
 
-    $oldCommit = $localHash.Substring(0, 7)
+    # The app may have installed an engine that is not on the main branch yet
+    $local = ""
+    if (Test-Path "core\VERSION") { $local = Get-Content "core\VERSION" -Raw }
+    $remote = ""
+    if (Invoke-Git @("cat-file", "-e", "origin/main:core/VERSION")) {
+        $remote = Get-GitOutput @("show", "origin/main:core/VERSION") | Select-Object -First 1
+    }
+    if ((ConvertTo-Version $local) -gt (ConvertTo-Version $remote)) {
+        Write-Ok "AutoRecon is already up to date  (engine $($local.Trim()))"
+        $script:AppliedCommit = "engine $($local.Trim())"
+        return $false
+    }
+
+    $oldCommit = if ($localHash) { $localHash.Substring(0, 7) } else { "installed by the app" }
     $newCommit = $remoteHash.Substring(0, 7)
     Write-Log "Update available  ($oldCommit -> $newCommit) - applying..."
 
     # Root-level code files
     $rootFiles = @(
         "AutoRecon.py", "main.py",
-        "requirements.txt", "README.md",
+        "requirements.txt", "requirements-optional.txt", "README.md", "LICENSE",
         "AutoRecon.sh", "install.ps1",
         "update.ps1", "update.sh",
         ".env.example"
@@ -197,6 +243,8 @@ function Update-Code {
             Write-Ok "New official plugin '$remPlugin' installed"
         }
     }
+
+    if (-not $localHash) { Invoke-Git @("update-ref", "HEAD", "origin/main") | Out-Null }
 
     Write-Ok "Code update complete  (commit: $newCommit)"
     $script:AppliedCommit = $newCommit
@@ -259,8 +307,16 @@ function Update-Dependencies {
 
     Write-Info "Using Python: $pyExe"
 
-    & $pyExe -m pip install -r (Join-Path $InstallDir "requirements.txt") --upgrade --quiet
-    if ($LASTEXITCODE -ne 0) {
+    Set-Location $InstallDir
+    & $pyExe -m core.install env --program cli --upgrade
+    $installed = $LASTEXITCODE
+    if (Test-Path "requirements-optional.txt") {
+        & $pyExe -m pip install -r "requirements-optional.txt" --upgrade --quiet
+        if ($LASTEXITCODE -ne 0) {
+            Write-Warn "Optional Python packages not updated (an antivirus may block them)."
+        }
+    }
+    if ($installed -ne 0) {
         Write-Warn "pip install returned a non-zero exit code. Some packages may not have updated."
     } else {
         Write-Ok "Python dependencies updated"
@@ -487,7 +543,7 @@ function Merge-EnvFile {
     }
 
     if ($removedSet.Count -gt 0 -or $anyAdded) {
-        [System.IO.File]::WriteAllLines($envPath, $result, [System.Text.Encoding]::UTF8)
+        [System.IO.File]::WriteAllLines($envPath, $result)  # UTF-8 without BOM
         Write-Ok ".env updated"
     } else {
         Write-Info ".env is already in sync with .env.example"
@@ -506,6 +562,9 @@ Assert-Git
 $installDir = Find-InstallDir
 Write-Info "Install dir: $installDir"
 Write-Host ""
+
+Assert-Idle -InstallDir $installDir
+Connect-Repository -InstallDir $installDir
 
 # Early fetch so we can detect whether update.ps1 itself has changed.
 Set-Location $installDir

@@ -1,0 +1,4 @@
+# Not needed by AutoRecon itself. Installed by the CLI scripts when the system accepts them.
+
+# Extra commands for AI scans. Antivirus programs often block it.
+impacket

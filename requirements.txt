@@ -12,6 +12,7 @@ tqdm
 rich
 pypdf
 questionary
+psutil
 sqlmap
 
 # Sublist3r
@@ -34,6 +35,3 @@ openai
 # AI report PDF export
 weasyprint
 markdown
-
-# Infrastructure exploitation / deeper assessment (impacket-based modules)
-impacket

@@ -58,7 +58,7 @@ def _load_personalization():
         # name
         name_file = base / "name.txt"
         if name_file.exists():
-            with open(name_file, "r", encoding="utf-8") as f:
+            with open(name_file, "r", encoding="utf-8-sig") as f:
                 name = f.read().strip()
 
     return logo_path, sign_path, name
@@ -824,10 +824,14 @@ def write_pdf(report: dict, pdf_path: Path):
             spf = email_sec.get("spf")
             dmarc = email_sec.get("dmarc")
             dkim = email_sec.get("dkim")
+            # No backslash inside the braces: Python 3.10 and 3.11 refuse it
+            present = '<font color="green">Present</font>'
+            missing = '<font color="red">Missing</font>'
+            not_detected = '<font color="orange">Not detected</font>'
             elements.append(Paragraph(
-                f"SPF: {'<font color=\"green\">Present</font>' if spf else '<font color=\"red\">Missing</font>'} | "
-                f"DMARC: {'<font color=\"green\">Present</font>' if dmarc else '<font color=\"red\">Missing</font>'} | "
-                f"DKIM: {'<font color=\"green\">Present</font>' if dkim else '<font color=\"orange\">Not detected</font>'}",
+                f"SPF: {present if spf else missing} | "
+                f"DMARC: {present if dmarc else missing} | "
+                f"DKIM: {present if dkim else not_detected}",
                 styles["Normal"]
             ))
             wc = dns_audit.get("wildcard", {}) or {}

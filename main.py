@@ -4,6 +4,7 @@ from pathlib import Path
 from core.orchestrator import run_audit
 from core.nmap_scan import resolve_nmap_mode_from_env
 from core.logger import setup_logging
+from core.engine import EngineBusy, scan_lock
 
 # Load .env from the project root (if present) — populates os.environ
 try:
@@ -59,9 +60,20 @@ def build_parser():
     p.add_argument("--output-dir", help="Custom output directory", default=None)
     return p
 
+def ai_enabled() -> bool:
+    """AI replaces the standard scan when it is on and has a key."""
+    on = os.environ.get("ENABLE_AI", "false").strip().lower() in ("true", "1", "yes")
+    return on and bool(os.environ.get("OPENAI_API_KEY", "").strip())
+
+
 def main(cli_args=None):
     parser = build_parser()
     args = parser.parse_args(cli_args)
+    with scan_lock():
+        return _run(args)
+
+
+def _run(args):
 
     log = setup_logging(args.target, args.output_dir)
     log.info("Starting audit for target: %s", args.target)
@@ -125,6 +137,10 @@ def main(cli_args=None):
 
     log.info("")
     log.info("Done. Results: %s", result_paths)
+    return result_paths
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except EngineBusy as e:
+        raise SystemExit(str(e))

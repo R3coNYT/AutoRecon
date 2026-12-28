@@ -76,6 +76,10 @@ elseif (Test-Cmd "python") {
 elseif (Test-Cmd "python3") {
     $pythonCmd = "python3"
 }
+elseif (Test-Path "$InstallDir\autorecon_env\Scripts\python.exe") {
+    # The desktop app brings its own Python
+    $pythonCmd = "$InstallDir\autorecon_env\Scripts\python.exe"
+}
 else {
     Write-Err "Python 3 is required. Install Python first."
     exit 1
@@ -123,15 +127,72 @@ if (!(Test-Cmd nmap)) {
 
 $env:Path += ";C:\Program Files (x86)\Nmap"
 
-if (Test-Path "$InstallDir\.git") {
-    Write-Info "Updating repository"
-    git -C $InstallDir pull
-} else {
-    Write-Info "Cloning AutoRecon"
-    Invoke-Retry -Attempts 3 -Script {
-        git clone $RepoUrl $InstallDir
-    }
+function ConvertTo-Version($Text) {
+    try { return [version]("$Text".Trim()) } catch { return [version]"0.0.0" }
 }
+
+# Installs the engine, or updates it in place. The desktop app uses the same one, and may have installed it.
+# Results, .env, personalize_pdf, bin and added plugins are never touched.
+function Install-Engine {
+    $present = Test-Path "$InstallDir\core\orchestrator.py"
+    $cloned = Test-Path "$InstallDir\.git"
+
+    if (!$present -and !$cloned) {
+        Write-Info "Cloning AutoRecon"
+        Invoke-Retry -Attempts 3 -Script {
+            git clone $RepoUrl $InstallDir
+            if ($LASTEXITCODE -ne 0) { throw "git clone failed" }
+        }
+        return
+    }
+
+    $enginePython = "$InstallDir\autorecon_env\Scripts\python.exe"
+    if ((Test-Path "$InstallDir\core\install.py") -and (Test-Path $enginePython)) {
+        Push-Location $InstallDir
+        & $enginePython -m core.install idle
+        $idle = $LASTEXITCODE -eq 0
+        Pop-Location
+        if (!$idle) { exit 1 }
+    }
+
+    if (!$cloned) {
+        git -C $InstallDir init -q
+        git -C $InstallDir symbolic-ref HEAD refs/heads/main
+        git -C $InstallDir remote add origin $RepoUrl
+    }
+    Invoke-Retry -Attempts 3 -Script {
+        git -C $InstallDir fetch -q origin main
+        if ($LASTEXITCODE -ne 0) { throw "git fetch failed" }
+    }
+
+    $local = "0.0.0"
+    if (Test-Path "$InstallDir\core\VERSION") { $local = Get-Content "$InstallDir\core\VERSION" -Raw }
+    $local = ConvertTo-Version $local
+    $remote = "0.0.0"
+    if (git -C $InstallDir ls-tree origin/main -- core/VERSION) {
+        $remote = git -C $InstallDir show origin/main:core/VERSION
+    }
+    $remote = ConvertTo-Version $remote
+    if ($local -gt $remote -or (!$cloned -and $local -eq $remote)) {
+        Write-Ok "AutoRecon engine $local already installed"
+        return
+    }
+
+    Write-Info "Updating AutoRecon"
+    foreach ($path in @(
+        "AutoRecon.py", "main.py", "requirements.txt", "requirements-optional.txt", "README.md", "LICENSE", "AutoRecon.sh",
+        "install.ps1", "update.ps1", "update.sh", ".env.example", "core", "wordlists", "plugins/mapping", "plugins/ping"
+    )) {
+        if (git -C $InstallDir ls-tree origin/main -- $path) {
+            git -C $InstallDir checkout -q origin/main -- $path
+            if ($LASTEXITCODE -ne 0) { throw "Could not update $path" }
+        }
+    }
+    git -C $InstallDir update-ref HEAD origin/main
+    Write-Ok "AutoRecon updated"
+}
+
+Install-Engine
 
 function Install-ZipBinary {
     param(
@@ -233,17 +294,20 @@ if (!(Test-Path "$InstallDir\sqlmap-dev")) {
     Write-Ok "sqlmap already present"
 }
 
-Write-Info "Creating Python virtual environment"
+Write-Info "Preparing the Python environment"
 Set-Location $InstallDir
 
-if (!(Test-Path "$InstallDir\autorecon_env")) {
-    Invoke-Expression "$pythonCmd -m venv autorecon_env"
-} else {
-    Write-Ok "Virtual environment already exists"
+# Does nothing when the environment is already complete
+Invoke-Expression "$pythonCmd -m core.install env --program cli"
+if ($LASTEXITCODE -ne 0) {
+    Write-Err "The Python environment could not be prepared"
+    exit 1
 }
 
-& "$InstallDir\autorecon_env\Scripts\python.exe" -m pip install --upgrade pip
-& "$InstallDir\autorecon_env\Scripts\pip.exe" install -r "$InstallDir\requirements.txt"
+& "$InstallDir\autorecon_env\Scripts\python.exe" -m pip install -r "$InstallDir\requirements-optional.txt"
+if ($LASTEXITCODE -ne 0) {
+    Write-Warn "Optional Python packages not installed (an antivirus may block them). AutoRecon works without them."
+}
 
 # Install Playwright Chromium browser (required for DOM XSS scanning)
 Write-Info "Installing Playwright Chromium browser"

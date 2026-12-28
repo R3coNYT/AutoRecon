@@ -1,9 +1,38 @@
 import subprocess
 import platform
 
+
+def ping(target, on_line):
+    """Ping target, call on_line for each line of output and return the exit code."""
+    if not target or target.startswith("-") or any(c.isspace() for c in target):
+        raise ValueError(f"Invalid target: {target!r}")
+
+    if platform.system() == "Windows":
+        cmd = ["ping", target]
+    else:
+        cmd = ["ping", "-c", "4", target]
+
+    process = subprocess.Popen(
+        cmd,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="oem" if platform.system() == "Windows" else None,
+        errors="replace"
+    )
+    for line in process.stdout:
+        on_line(line.strip())
+    return process.wait()
+
+
 class Plugin:
     name = "Ping"
     description = "Ping a target IP or domain"
+
+    def run_app(self, values, log):
+        """Called by the desktop app with the fields of manifest.json."""
+        if ping(values["target"], log):
+            raise RuntimeError("The host did not answer. It may still be up: many hosts ignore pings.")
 
     def run(self, context=None):
         console = context.get("console") if context else None
@@ -27,28 +56,8 @@ class Plugin:
         if console:
             console.print(f"\n[bold]Pinging {target}...[/bold]\n")
 
-        system = platform.system()
-
-        if system == "Windows":
-            cmd = ["ping", target]
-        else:
-            cmd = ["ping", "-c", "4", target]
-
         try:
-            process = subprocess.Popen(
-                cmd,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True
-            )
-
-            for line in process.stdout:
-                if console:
-                    console.print(line.strip())
-                else:
-                    print(line.strip())
-
-            process.wait()
+            ping(target, console.print if console else print)
 
         except Exception as e:
             if console:

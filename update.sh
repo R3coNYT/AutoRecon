@@ -60,11 +60,16 @@ detect_platform() {
 
 # ── Locate install directory ───────────────────────────────────────────────────
 
+# The desktop app installs the same engine without git
+is_engine() {
+    [ -f "$1/AutoRecon.py" ] && { [ -d "$1/.git" ] || [ -f "$1/core/orchestrator.py" ]; }
+}
+
 find_install_dir() {
     # 1) Script's own directory
     local script_dir
     script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-    if [ -f "$script_dir/AutoRecon.py" ] && [ -d "$script_dir/.git" ]; then
+    if is_engine "$script_dir"; then
         INSTALL_DIR="$script_dir"
         return
     fi
@@ -78,7 +83,7 @@ find_install_dir() {
     fi
 
     for d in "${defaults[@]}"; do
-        if [ -f "$d/AutoRecon.py" ] && [ -d "$d/.git" ]; then
+        if is_engine "$d"; then
             INSTALL_DIR="$d"
             return
         fi
@@ -101,6 +106,28 @@ assert_git() {
         fi
         exit 1
     fi
+}
+
+# ── Engine shared with the desktop app ────────────────────────────────────────
+
+assert_idle() {
+    local python="$INSTALL_DIR/autorecon_env/bin/python3"
+    if [ -f "$INSTALL_DIR/core/install.py" ] && [ -x "$python" ]; then
+        (cd "$INSTALL_DIR" && "$python" -m core.install idle) || exit 1
+    fi
+}
+
+connect_repository() {
+    if [ -d "$INSTALL_DIR/.git" ]; then return; fi
+    info "Engine installed by the desktop app — connecting it to GitHub"
+    git -C "$INSTALL_DIR" init -q
+    git -C "$INSTALL_DIR" symbolic-ref HEAD refs/heads/main
+    git -C "$INSTALL_DIR" remote add origin "https://github.com/R3coNYT/AutoRecon.git"
+}
+
+# True when version $1 is newer than version $2
+is_newer() {
+    [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n 1)" = "$1" ]
 }
 
 # ── Preserve / restore user customisations ────────────────────────────────────
@@ -152,7 +179,7 @@ update_code() {
     fi
 
     local local_hash remote_hash
-    local_hash="$(git rev-parse HEAD)"
+    local_hash="$(git rev-parse -q --verify HEAD || true)"  # empty when the desktop app installed the engine
     remote_hash="$(git rev-parse origin/main)"
 
     if [ "$local_hash" = "$remote_hash" ]; then
@@ -161,12 +188,23 @@ update_code() {
         return 1
     fi
 
+    # The app may have installed an engine that is not on the main branch yet
+    local local_version="0.0.0" remote_version
+    if [ -f core/VERSION ]; then local_version="$(tr -d '[:space:]' < core/VERSION)"; fi
+    remote_version="$(git show origin/main:core/VERSION 2>/dev/null | tr -d '[:space:]' || true)"
+    if is_newer "$local_version" "${remote_version:-0.0.0}"; then
+        ok "AutoRecon is already up to date  (engine $local_version)"
+        APPLIED_COMMIT="engine $local_version"
+        return 1
+    fi
+
     local old_short="${local_hash:0:7}"
+    old_short="${old_short:-installed by the app}"
     local new_short="${remote_hash:0:7}"
     log "Update available  ($old_short → $new_short) — applying..."
 
     # ── Root-level code files ─────────────────────────────────────────────────
-    local root_files=("AutoRecon.py" "main.py" "requirements.txt" "README.md"
+    local root_files=("AutoRecon.py" "main.py" "requirements.txt" "requirements-optional.txt" "README.md" "LICENSE"
                       "AutoRecon.sh" "install.ps1" "update.ps1" "update.sh"
                       ".env.example")
     for f in "${root_files[@]}"; do
@@ -211,6 +249,8 @@ update_code() {
         done < <(git ls-tree --name-only "origin/main:plugins" 2>/dev/null)
     fi
 
+    if [ -z "$local_hash" ]; then git update-ref HEAD origin/main; fi
+
     ok "Code update complete  (commit: $new_short)"
     APPLIED_COMMIT="$new_short"
     return 0
@@ -241,35 +281,20 @@ show_user_plugins() {
 update_deps() {
     log "Updating Python dependencies..."
 
-    local pip=""
-
-    # Look for pip in common venv locations
-    local pip_candidates=(
-        "$INSTALL_DIR/autorecon_env/bin/pip"
-        "/opt/autorecon/autorecon_env/bin/pip"
-        "$HOME/Tools/AutoRecon/autorecon_env/bin/pip"
-        "$HOME/autorecon/autorecon_env/bin/pip"
-    )
-    for c in "${pip_candidates[@]}"; do
-        if [ -f "$c" ]; then pip="$c"; break; fi
-    done
-
-    # Fall back to system pip
-    if [ -z "$pip" ]; then
-        if command -v pip3 &>/dev/null; then
-            pip="pip3"
-        elif command -v pip &>/dev/null; then
-            pip="pip"
-        fi
-    fi
-
-    if [ -z "$pip" ]; then
-        warn "No pip found — skipping dependency update."
-        warn "Run manually:  pip install -r requirements.txt --upgrade"
+    # The environment of the engine may have been made by the desktop app, with its own Python
+    local python="$INSTALL_DIR/autorecon_env/bin/python3"
+    if [ ! -x "$python" ]; then python="$(command -v python3 || true)"; fi
+    if [ -z "$python" ]; then
+        warn "No Python found — skipping dependency update."
         return
     fi
 
-    "$pip" install -r "$INSTALL_DIR/requirements.txt" --upgrade --quiet
+    cd "$INSTALL_DIR"
+    "$python" -m core.install env --program cli --upgrade
+    if [ -f requirements-optional.txt ]; then
+        "$INSTALL_DIR/autorecon_env/bin/python3" -m pip install -r requirements-optional.txt --upgrade --quiet ||
+            warn "Optional Python packages not updated."
+    fi
 
     # Ensure Playwright browser is installed/updated
     local python_bin
@@ -715,6 +740,9 @@ find_install_dir
 info "Install dir: $INSTALL_DIR"
 info "Platform   : $PLATFORM"
 echo
+
+assert_idle
+connect_repository
 
 # Check if update.sh itself was updated on GitHub and re-exec if so.
 self_update "$@"

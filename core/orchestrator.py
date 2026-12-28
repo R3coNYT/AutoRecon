@@ -1,8 +1,10 @@
 import json
+import os
 import time
 import threading
 from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor
+from core import events
 from core.subdomains import run_sublist3r
 from core.nmap_scan import nmap_service_scan, infer_scheme_from_nmap
 from core.http_probe import probe_base
@@ -113,7 +115,7 @@ def _analyze_subdomain(sub: str, timeout: int, crawl_depth: int, max_pages: int,
         res["theharvester"] = {}
         if do_theharvester and not is_ip(sub):
             log.info("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
-            with step_timer(f"theHarvester OSINT ({sub})"):
+            with step_timer(f"theHarvester OSINT ({sub})", host=sub, step="theHarvester"):
                 res["theharvester"] = run_theharvester(sub)
             h = res["theharvester"]
             if h.get("emails"):
@@ -125,7 +127,7 @@ def _analyze_subdomain(sub: str, timeout: int, crawl_depth: int, max_pages: int,
         res["dns_audit"] = {}
         if do_dns_audit and not is_ip(sub):
             log.info("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
-            with step_timer(f"DNS audit ({sub})"):
+            with step_timer(f"DNS audit ({sub})", host=sub, step="DNS audit"):
                 res["dns_audit"] = run_dns_audit(sub)
             axfr = res["dns_audit"].get("zone_transfer", {})
             if axfr.get("vulnerable"):
@@ -135,14 +137,14 @@ def _analyze_subdomain(sub: str, timeout: int, crawl_depth: int, max_pages: int,
         res["takeover"] = {}
         if do_takeover and not is_ip(sub):
             log.info("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
-            with step_timer(f"Takeover check ({sub})"):
+            with step_timer(f"Takeover check ({sub})", host=sub, step="Takeover check"):
                 res["takeover"] = check_subdomain_takeover(sub)
             if res["takeover"].get("vulnerable"):
                 log.info("Potential takeover on %s → %s", sub, res["takeover"].get("warning"))
 
         # 1) Masscan (fast port scan)
         log.info("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
-        with step_timer(f"Masscan scan {sub}"):
+        with step_timer(f"Masscan scan {sub}", host=sub, step="Masscan"):
             masscan_results = run_masscan(sub)
 
         ports = []
@@ -156,7 +158,7 @@ def _analyze_subdomain(sub: str, timeout: int, crawl_depth: int, max_pages: int,
 
         # 2) Nmap service scan
         log.info("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
-        with step_timer(f"Nmap scan {sub}"):
+        with step_timer(f"Nmap scan {sub}", host=sub, step="Nmap") as nmap_step:
             _sem = nmap_semaphore if nmap_semaphore is not None else threading.Semaphore(999)
             with _sem:
                 with yaspin(Spinners.dots, text=f"Nmap scanning {sub}...") as spinner:
@@ -171,6 +173,9 @@ def _analyze_subdomain(sub: str, timeout: int, crawl_depth: int, max_pages: int,
                         nmap_txt, xml_path = nmap_service_scan(sub, base_dir / "nmap", full_scan=True, timeout=nmap_timeout, timeout_full=nmap_timeout_full)
 
                     spinner.ok("✔")
+
+            if nmap_txt.startswith("[nmap_error]"):
+                nmap_step.fail(nmap_txt.splitlines()[0].removeprefix("[nmap_error]").strip())
 
         res["nmap_raw"] = nmap_txt
         res["nmap_xml"] = xml_path
@@ -190,7 +195,7 @@ def _analyze_subdomain(sub: str, timeout: int, crawl_depth: int, max_pages: int,
         res["service_checks"] = {}
         if do_service_checks and open_ports:
             log.info("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
-            with step_timer(f"Service checks ({sub})"):
+            with step_timer(f"Service checks ({sub})", host=sub, step="Service checks"):
                 host_for_checks = resolved_ips[0] if resolved_ips else sub
                 res["service_checks"] = run_service_checks(host_for_checks, open_ports)
             warnings = [v.get("warning") for v in res["service_checks"].values() if isinstance(v, dict) and v.get("warning")]
@@ -201,12 +206,12 @@ def _analyze_subdomain(sub: str, timeout: int, crawl_depth: int, max_pages: int,
         res["shodan"] = {}
         if do_shodan and resolved_ips:
             log.info("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
-            with step_timer(f"Shodan lookup ({sub})"):
+            with step_timer(f"Shodan lookup ({sub})", host=sub, step="Shodan"):
                 res["shodan"] = run_shodan_lookup(resolved_ips, api_key=shodan_api_key)
 
         # HTTPX probe (fast web detection)
         log.info("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
-        with step_timer(f"HTTPX probing {sub}"):
+        with step_timer(f"HTTPX probing {sub}", host=sub, step="HTTPX"):
             urls = []
 
             for p in open_ports:
@@ -234,7 +239,7 @@ def _analyze_subdomain(sub: str, timeout: int, crawl_depth: int, max_pages: int,
 
         # Nuclei vulnerability scan
         log.info("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
-        with step_timer(f"Nuclei vulnerability scan on ({sub})"):
+        with step_timer(f"Nuclei vulnerability scan on ({sub})", host=sub, step="Nuclei"):
             targets = [r.get("url") for r in httpx_results if r.get("url")]
 
             nuclei_results = []
@@ -265,7 +270,7 @@ def _analyze_subdomain(sub: str, timeout: int, crawl_depth: int, max_pages: int,
         # 2) HTTP probe (headers/html snippet) — all web ports detected by httpx
         log.info("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
         http_probes = []
-        with step_timer(f"HTTP probe ({sub})"):
+        with step_timer(f"HTTP probe ({sub})", host=sub, step="HTTP probe"):
             web_urls = [r.get("url") for r in httpx_results if r.get("url")]
             if not web_urls:
                 # fallback: use scheme inferred from nmap on default port
@@ -318,14 +323,14 @@ def _analyze_subdomain(sub: str, timeout: int, crawl_depth: int, max_pages: int,
 
         # Security headers analysis
         log.info("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
-        with step_timer(f"Security headers ({sub})"):
+        with step_timer(f"Security headers ({sub})", host=sub, step="Security headers"):
             res["security_headers"] = analyze_security_headers(headers)
         missing_h = [m["short"] for m in res["security_headers"].get("missing", [])]
         if missing_h:
             log.info("Missing security headers on %s: %s", sub, missing_h)
 
         # Cookie security audit
-        with step_timer(f"Cookie audit ({sub})"):
+        with step_timer(f"Cookie audit ({sub})", host=sub, step="Cookies"):
             res["cookies"] = analyze_cookies(headers)
         if res["cookies"]:
             log.info("Insecure cookies on %s: %d", sub, len(res["cookies"]))
@@ -336,7 +341,7 @@ def _analyze_subdomain(sub: str, timeout: int, crawl_depth: int, max_pages: int,
         if httpx_results:
             primary_web_url = web_urls[0] if web_urls else f"{scheme}://{sub}/"
             log.info("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
-            with step_timer(f"robots.txt / sitemap ({sub})"):
+            with step_timer(f"robots.txt / sitemap ({sub})", host=sub, step="robots.txt / sitemap"):
                 robots_data = get_seed_urls(primary_web_url, timeout)
             res["robots_sitemap"] = robots_data
             seed_urls = robots_data.get("seed_urls", [])
@@ -354,7 +359,7 @@ def _analyze_subdomain(sub: str, timeout: int, crawl_depth: int, max_pages: int,
             if not crawl_targets and not probe.get("error"):
                 crawl_targets = [probe.get("final_url") or f"{scheme}://{sub}/"]
             log.info("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
-            with step_timer(f"Crawling ({sub})"):
+            with step_timer(f"Crawling ({sub})", host=sub, step="Crawling"):
                 for crawl_url in crawl_targets:
                     log.info("Crawling %s ...", crawl_url)
                     sub_pages = crawl_site(crawl_url, depth=crawl_depth, max_pages=max_pages, timeout=timeout)
@@ -387,7 +392,7 @@ def _analyze_subdomain(sub: str, timeout: int, crawl_depth: int, max_pages: int,
         res["xss_findings"] = []
         if do_xss and pages:
             log.info("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
-            with step_timer(f"XSS scan ({sub})"):
+            with step_timer(f"XSS scan ({sub})", host=sub, step="XSS scan"):
                 xss = scan_xss(pages, timeout=timeout)
             res["xss_findings"] = xss
             if xss:
@@ -401,7 +406,7 @@ def _analyze_subdomain(sub: str, timeout: int, crawl_depth: int, max_pages: int,
         res["sqli_findings"] = []
         if do_sqli and pages:
             log.info("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
-            with step_timer(f"SQLi scan ({sub})"):
+            with step_timer(f"SQLi scan ({sub})", host=sub, step="SQLi scan"):
                 sqli = scan_sqli(pages, output_dir=base_dir, timeout=timeout)
             res["sqli_findings"] = sqli
             if sqli:
@@ -415,7 +420,7 @@ def _analyze_subdomain(sub: str, timeout: int, crawl_depth: int, max_pages: int,
         res["cors_findings"] = []
         if pages:
             log.info("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
-            with step_timer(f"CORS check ({sub})"):
+            with step_timer(f"CORS check ({sub})", host=sub, step="CORS check"):
                 res["cors_findings"] = run_cors_checks(pages, timeout=timeout)
             if res["cors_findings"]:
                 log.info("CORS misconfig on %s → %d findings", sub, len(res["cors_findings"]))
@@ -424,7 +429,7 @@ def _analyze_subdomain(sub: str, timeout: int, crawl_depth: int, max_pages: int,
         res["http_methods"] = []
         if pages:
             log.info("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
-            with step_timer(f"HTTP methods ({sub})"):
+            with step_timer(f"HTTP methods ({sub})", host=sub, step="HTTP methods"):
                 res["http_methods"] = run_http_method_tests(pages, timeout=timeout)
             if res["http_methods"]:
                 log.info("Dangerous HTTP methods on %s → %d", sub, len(res["http_methods"]))
@@ -432,7 +437,7 @@ def _analyze_subdomain(sub: str, timeout: int, crawl_depth: int, max_pages: int,
         # 7f) Open redirect scan
         res["open_redirects"] = []
         if pages:
-            with step_timer(f"Open redirect ({sub})"):
+            with step_timer(f"Open redirect ({sub})", host=sub, step="Open redirect"):
                 res["open_redirects"] = scan_open_redirects(pages, timeout=timeout)
             if res["open_redirects"]:
                 log.info("Open redirects on %s → %d", sub, len(res["open_redirects"]))
@@ -441,7 +446,7 @@ def _analyze_subdomain(sub: str, timeout: int, crawl_depth: int, max_pages: int,
         res["jwt_findings"] = []
         if do_jwt and (pages or headers):
             log.info("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
-            with step_timer(f"JWT analysis ({sub})"):
+            with step_timer(f"JWT analysis ({sub})", host=sub, step="JWT analysis"):
                 res["jwt_findings"] = scan_jwt_tokens(pages, headers=headers, timeout=timeout)
             if res["jwt_findings"]:
                 log.info("JWT tokens found on %s → %d", sub, len(res["jwt_findings"]))
@@ -450,7 +455,7 @@ def _analyze_subdomain(sub: str, timeout: int, crawl_depth: int, max_pages: int,
         res["dom_xss"] = []
         if do_dom_xss and pages:
             log.info("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
-            with step_timer(f"DOM XSS ({sub})"):
+            with step_timer(f"DOM XSS ({sub})", host=sub, step="DOM XSS"):
                 res["dom_xss"] = scan_dom_xss(pages, timeout=timeout)
             if res["dom_xss"]:
                 log.info("DOM XSS findings on %s → %d", sub, len(res["dom_xss"]))
@@ -459,7 +464,7 @@ def _analyze_subdomain(sub: str, timeout: int, crawl_depth: int, max_pages: int,
         res["js_secrets"] = []
         if pages:
             log.info("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
-            with step_timer(f"JS secrets ({sub})"):
+            with step_timer(f"JS secrets ({sub})", host=sub, step="JS secrets"):
                 res["js_secrets"] = scan_js_secrets(pages, timeout=timeout)
             if res["js_secrets"]:
                 log.info("JS secrets found on %s → %d", sub, len(res["js_secrets"]))
@@ -469,7 +474,7 @@ def _analyze_subdomain(sub: str, timeout: int, crawl_depth: int, max_pages: int,
         if do_param_discovery and httpx_results:
             log.info("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
             param_urls = [r.get("url") for r in httpx_results[:5] if r.get("url")]
-            with step_timer(f"Param discovery ({sub})"):
+            with step_timer(f"Param discovery ({sub})", host=sub, step="Param discovery"):
                 res["param_discovery"] = run_param_discovery(param_urls, timeout=120)
             if res["param_discovery"]:
                 log.info("Params discovered on %s → %d endpoints", sub, len(res["param_discovery"]))
@@ -479,7 +484,7 @@ def _analyze_subdomain(sub: str, timeout: int, crawl_depth: int, max_pages: int,
         if do_cloud_buckets:
             log.info("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
             bucket_target = sub if not is_ip(sub) else (resolved_ips[0] if resolved_ips else sub)
-            with step_timer(f"Cloud bucket detection ({sub})"):
+            with step_timer(f"Cloud bucket detection ({sub})", host=sub, step="Cloud buckets"):
                 res["cloud_buckets"] = run_cloud_bucket_detection(bucket_target, pages=pages, timeout=timeout)
             if res["cloud_buckets"]:
                 log.info("Cloud buckets found for %s → %d", sub, len(res["cloud_buckets"]))
@@ -493,7 +498,7 @@ def _analyze_subdomain(sub: str, timeout: int, crawl_depth: int, max_pages: int,
             for httpx_r in httpx_results[:5]:  # Limit to 5 endpoints
                 target_url = httpx_r.get("url", "")
                 if target_url:
-                    with step_timer(f"Dir bruteforce {target_url}"):
+                    with step_timer(f"Dir bruteforce {target_url}", host=sub, step="Dir bruteforce"):
                         hits = run_dir_bruteforce(target_url, output_dir=dirbust_dir, timeout=120)
                     all_dirbust.extend(hits)
             res["dir_bruteforce"] = all_dirbust
@@ -505,7 +510,7 @@ def _analyze_subdomain(sub: str, timeout: int, crawl_depth: int, max_pages: int,
         if do_screenshot and httpx_results:
             log.info("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
             screenshot_urls = [r.get("url") for r in httpx_results if r.get("url")]
-            with step_timer(f"Screenshots ({sub})"):
+            with step_timer(f"Screenshots ({sub})", host=sub, step="Screenshots"):
                 res["screenshots"] = run_screenshots(screenshot_urls, base_dir / "screenshots")
             if res["screenshots"]:
                 log.info("Screenshots captured for %s → %d", sub, len(res["screenshots"]))
@@ -515,7 +520,7 @@ def _analyze_subdomain(sub: str, timeout: int, crawl_depth: int, max_pages: int,
 
         if use_nvd:
             log.info("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
-            with step_timer(f"CVE lookup {sub}"):
+            with step_timer(f"CVE lookup {sub}", host=sub, step="CVE lookup"):
                 services = {}
 
                 # 1️⃣ Services detected via Nmap
@@ -620,6 +625,63 @@ def _analyze_subdomain(sub: str, timeout: int, crawl_depth: int, max_pages: int,
 
 
         return res
+
+def _host_report(data: dict) -> dict:
+    """The part of a host analysis that goes into report.json."""
+    return {
+        "scheme": data.get("scheme"),
+        "resolved_ips": data.get("resolved_ips", []),
+        "ip_enrichment": data.get("ip_enrichment", []),
+        "tls": data.get("tls"),
+        "cms": data.get("cms", []),
+        "waf": data.get("waf", []),
+        "pages": data.get("pages", []),
+        "login_forms": data.get("login_forms", []),
+        "xss_findings": data.get("xss_findings", []),
+        "sqli_findings": data.get("sqli_findings", []),
+        "cves": data.get("cves", []),
+        "risk": data.get("risk"),
+        "httpx": data.get("httpx", []),
+        "nuclei": data.get("nuclei", []),
+        "masscan": data.get("masscan", {}),
+        "nmap_raw": data.get("nmap_raw"),
+        "nmap_structured": data.get("nmap_structured"),
+        "security_headers": data.get("security_headers", {}),
+        "cookies": data.get("cookies", []),
+        "cors_findings": data.get("cors_findings", []),
+        "dns_audit": data.get("dns_audit", {}),
+        "service_checks": data.get("service_checks", {}),
+        "takeover": data.get("takeover", {}),
+        "robots_sitemap": data.get("robots_sitemap", {}),
+        "http_methods": data.get("http_methods", []),
+        "open_redirects": data.get("open_redirects", []),
+        "js_secrets": data.get("js_secrets", []),
+        "dir_bruteforce": data.get("dir_bruteforce", []),
+        "screenshots": data.get("screenshots", []),
+        "shodan": data.get("shodan", {}),
+        "cloud_buckets": data.get("cloud_buckets", []),
+        "param_discovery": data.get("param_discovery", []),
+        "theharvester": data.get("theharvester", {}),
+        "jwt_findings": data.get("jwt_findings", []),
+        "dom_xss": data.get("dom_xss", []),
+    }
+
+
+def _write_json(path: Path, data: dict):
+    """Replace path in one go, so a scan stopped midway never leaves half a report."""
+    text = json.dumps(data, indent=2)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    # Windows refuses to replace a file while another program reads it
+    for _ in range(20):
+        try:
+            os.replace(tmp, path)
+            return
+        except PermissionError:
+            time.sleep(0.05)
+    path.write_text(text, encoding="utf-8")
+    tmp.unlink(missing_ok=True)
+
 
 def file_size_mb(path):
     path = Path(path)
@@ -752,6 +814,7 @@ def run_audit(target: str, threads: int, crawl_depth: int, max_pages: int, timeo
 
             if not alive_hosts:
                 log.warning("No alive hosts detected.")
+                events.emit("ended", state="no_hosts", reason=f"No host answered in {target}.")
                 return
 
             log.info("Alive hosts detected: %d", len(alive_hosts))
@@ -761,6 +824,7 @@ def run_audit(target: str, threads: int, crawl_depth: int, max_pages: int, timeo
 
         except Exception:
             log.error("Invalid network range: %s", target)
+            events.emit("ended", state="failed", reason=f"Invalid network range: {target}")
             return
 
     elif is_ip(target):
@@ -775,7 +839,7 @@ def run_audit(target: str, threads: int, crawl_depth: int, max_pages: int, timeo
             # On inclut l'IP + le domaine
             subs = [target]
 
-            with step_timer(f"Sublist3r enumeration on {domain}"):
+            with step_timer(f"Sublist3r enumeration on {domain}", host=target, step="Subdomains"):
                 domain_subs = run_sublist3r(domain, out_dir=base_dir / "sublist3r")
             subs.extend(domain_subs)
 
@@ -788,7 +852,7 @@ def run_audit(target: str, threads: int, crawl_depth: int, max_pages: int, timeo
     else:
         log.info("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
         log.info("Target is detected as domain.")
-        with step_timer(f"Sublist3r enumeration on {target}"):
+        with step_timer(f"Sublist3r enumeration on {target}", host=target, step="Subdomains"):
             subs = run_sublist3r(target, out_dir=base_dir / "sublist3r")
 
     log.info("Total targets to analyze: %d", len(subs))
@@ -817,6 +881,24 @@ def run_audit(target: str, threads: int, crawl_depth: int, max_pages: int, timeo
     else:
         log.info("Nmap mode: %s", nmap_mode)
 
+    targets = subs or subsip
+    min_xml_size = 200 if subs else 50
+
+    analyzed = {}
+    analyzed_lock = threading.Lock()
+
+    def save_partial_report(sub, data):
+        """Keep the hosts already analysed if the scan is interrupted."""
+        if not write_json:
+            return
+        try:
+            with analyzed_lock:
+                analyzed[sub] = _host_report(data)
+                hosts = {t: analyzed[t] for t in targets if t in analyzed}
+                _write_json(base_dir / "report.json", {**report, "partial": True, "subdomains": hosts})
+        except Exception as e:
+            log.warning("Could not save the partial report: %s", e)
+
     with ThreadPoolExecutor(max_workers=max(2, threads)) as ex:
         _extra_kwargs = dict(
             do_dir_bruteforce=do_dir_bruteforce,
@@ -837,216 +919,92 @@ def run_audit(target: str, threads: int, crawl_depth: int, max_pages: int, timeo
             nmap_mode=nmap_mode,
             nmap_custom_args=nmap_custom_args,
         )
-        if subs:
-            futures = []
-            for s in subs:
-                futures.append(ex.submit(_analyze_subdomain, s, timeout, crawl_depth, max_pages, do_crawl, use_nvd, base_dir, full_scan, do_xss, do_sqli, **_extra_kwargs))
-                if scan_rate_delay > 0:
-                    time.sleep(scan_rate_delay)
-        else:
-            futures = []
-            for s in subsip:
-                futures.append(ex.submit(_analyze_subdomain, s, timeout, crawl_depth, max_pages, do_crawl, use_nvd, base_dir, full_scan, do_xss, do_sqli, **_extra_kwargs))
-                if scan_rate_delay > 0:
-                    time.sleep(scan_rate_delay)
+        def analyze(sub):
+            try:
+                data = _analyze_subdomain(sub, timeout, crawl_depth, max_pages, do_crawl, use_nvd, base_dir, full_scan, do_xss, do_sqli, **_extra_kwargs)
+            except Exception as e:
+                events.emit("host_failed", host=sub, reason=str(e) or type(e).__name__)
+                raise
+            save_partial_report(sub, data)
+            events.emit(
+                "host_done",
+                host=sub,
+                ports=len((data.get("nmap_structured") or {}).get("open_ports") or []),
+                cves=len(data.get("cves") or []),
+                risk=data.get("risk"),
+            )
+            return data
 
-        if subs:
-            for sub, fut in zip(
-                subs,
-                tqdm(
-                    futures,
-                    total=len(futures),
-                    desc="Recon Progress",
-                    dynamic_ncols=True,
-                    bar_format="{l_bar}{bar}| {n_fmt}/{total_fmt} [{elapsed}<{remaining}, {rate_fmt}]"
-                )
-            ):
-                try:
-                    data = fut.result()
+        futures = []
+        for s in targets:
+            futures.append(ex.submit(analyze, s))
+            if scan_rate_delay > 0:
+                time.sleep(scan_rate_delay)
 
-                    # ✅ LIVE CVE COUNTER
-                    cve_count = len(data.get("cves", []))
-                    total_cve_found += cve_count
-                    tqdm.write(f"🔎 CVE found for {sub}: {cve_count} (Total: {total_cve_found})")
-                    xss_count  = len(data.get("xss_findings", []))
-                    sqli_count = len(data.get("sqli_findings", []))
-                    if xss_count:  tqdm.write(f"⚠  XSS findings for {sub}: {xss_count}")
-                    if sqli_count: tqdm.write(f"💉 SQLi findings for {sub}: {sqli_count}")
-                    js_count = len(data.get("js_secrets", []))
-                    if js_count:   tqdm.write(f"🔑 JS secrets for {sub}: {js_count}")
+        for sub, fut in zip(
+            targets,
+            tqdm(
+                futures,
+                total=len(futures),
+                desc="Recon Progress",
+                dynamic_ncols=True,
+                bar_format="{l_bar}{bar}| {n_fmt}/{total_fmt} [{elapsed}<{remaining}, {rate_fmt}]"
+            )
+        ):
+            try:
+                data = fut.result()
 
-                    # ✅ Report save
-                    report["subdomains"][sub] = {
-                        "scheme": data.get("scheme"),
-                        "resolved_ips": data.get("resolved_ips", []),
-                        "ip_enrichment": data.get("ip_enrichment", []),
-                        "tls": data.get("tls"),
-                        "cms": data.get("cms", []),
-                        "waf": data.get("waf", []),
-                        "pages": data.get("pages", []),
-                        "login_forms": data.get("login_forms", []),
-                        "xss_findings": data.get("xss_findings", []),
-                        "sqli_findings": data.get("sqli_findings", []),
-                        "cves": data.get("cves", []),
-                        "risk": data.get("risk"),
-                        "httpx": data.get("httpx", []),
-                        "nuclei": data.get("nuclei", []),
-                        "masscan": data.get("masscan", {}),
-                        "nmap_raw": data.get("nmap_raw"),
-                        "nmap_structured": data.get("nmap_structured"),
-                        "security_headers": data.get("security_headers", {}),
-                        "cookies": data.get("cookies", []),
-                        "cors_findings": data.get("cors_findings", []),
-                        "dns_audit": data.get("dns_audit", {}),
-                        "service_checks": data.get("service_checks", {}),
-                        "takeover": data.get("takeover", {}),
-                        "robots_sitemap": data.get("robots_sitemap", {}),
-                        "http_methods": data.get("http_methods", []),
-                        "open_redirects": data.get("open_redirects", []),
-                        "js_secrets": data.get("js_secrets", []),
-                        "dir_bruteforce": data.get("dir_bruteforce", []),
-                        "screenshots": data.get("screenshots", []),
-                        "shodan": data.get("shodan", {}),
-                        "cloud_buckets": data.get("cloud_buckets", []),
-                        "param_discovery": data.get("param_discovery", []),
-                        "theharvester": data.get("theharvester", {}),
-                        "jwt_findings": data.get("jwt_findings", []),
-                        "dom_xss": data.get("dom_xss", []),
-                    }
+                # ✅ LIVE CVE COUNTER
+                cve_count = len(data.get("cves", []))
+                total_cve_found += cve_count
+                tqdm.write(f"🔎 CVE found for {sub}: {cve_count} (Total: {total_cve_found})")
+                xss_count  = len(data.get("xss_findings", []))
+                sqli_count = len(data.get("sqli_findings", []))
+                if xss_count:  tqdm.write(f"⚠  XSS findings for {sub}: {xss_count}")
+                if sqli_count: tqdm.write(f"💉 SQLi findings for {sub}: {sqli_count}")
+                js_count = len(data.get("js_secrets", []))
+                if js_count:   tqdm.write(f"🔑 JS secrets for {sub}: {js_count}")
 
-                    safe_sub = sub.replace("/", "_").replace(":", "_")
+                # ✅ Report save
+                report["subdomains"][sub] = _host_report(data)
 
-                    # Save raw nmap per sub
-                    nmap_base_dir = base_dir / "nmap"
-                    nmap_base_dir.mkdir(parents=True, exist_ok=True)
-                    with open(nmap_base_dir / f"nmap_{safe_sub}.txt", "w", encoding="utf-8") as f:
-                        f.write(data.get("nmap_raw", ""))
-                    
-                    xml_path = data.get("nmap_xml")
+                safe_sub = sub.replace("/", "_").replace(":", "_")
 
-                    log.info("Nmap XML saved → %s", xml_path)
+                # Save raw nmap per sub
+                nmap_base_dir = base_dir / "nmap"
+                nmap_base_dir.mkdir(parents=True, exist_ok=True)
+                with open(nmap_base_dir / f"nmap_{safe_sub}.txt", "w", encoding="utf-8") as f:
+                    f.write(data.get("nmap_raw", ""))
 
-                    xml_path = Path(xml_path)
-                    if xml_path.exists() and xml_path.stat().st_size > 200:
+                xml_path = data.get("nmap_xml")
 
-                        try:
-                            parsed = parse_nmap_xml(xml_path)
+                log.info("Nmap XML saved → %s", xml_path)
 
-                            json_path = nmap_base_dir / f"nmap_{safe_sub}.json"
+                if xml_path and Path(xml_path).exists() and Path(xml_path).stat().st_size > min_xml_size:
 
-                            with open(json_path, "w") as jf:
-                                json.dump(parsed, jf, indent=2)
+                    try:
+                        parsed = parse_nmap_xml(Path(xml_path))
 
-                            log.info("Nmap JSON saved → %s", json_path)
+                        json_path = nmap_base_dir / f"nmap_{safe_sub}.json"
 
-                        except Exception as e:
-                            log.warning("Failed to parse Nmap XML for %s: %s", sub, e)
+                        with open(json_path, "w") as jf:
+                            json.dump(parsed, jf, indent=2)
 
-                except Exception as e:
-                    tqdm.write(f"❌ Error analyzing {sub}: {e}")
-                    log.error("Error analyzing %s: %s", sub, e)
-        else:
-            for sub, fut in zip(
-                subsip,
-                tqdm(
-                    futures,
-                    total=len(futures),
-                    desc="Recon Progress",
-                    dynamic_ncols=True,
-                    bar_format="{l_bar}{bar}| {n_fmt}/{total_fmt} [{elapsed}<{remaining}, {rate_fmt}]"
-                )
-            ):
-                try:
-                    data = fut.result()
+                        log.info("Nmap JSON saved → %s", json_path)
 
-                    # ✅ LIVE CVE COUNTER (subsip loop)
-                    cve_count = len(data.get("cves", []))
-                    total_cve_found += cve_count
-                    tqdm.write(f"🔎 CVE found for {sub}: {cve_count} (Total: {total_cve_found})")
-                    xss_count  = len(data.get("xss_findings", []))
-                    sqli_count = len(data.get("sqli_findings", []))
-                    if xss_count:  tqdm.write(f"⚠  XSS findings for {sub}: {xss_count}")
-                    if sqli_count: tqdm.write(f"💉 SQLi findings for {sub}: {sqli_count}")
-                    js_count = len(data.get("js_secrets", []))
-                    if js_count:   tqdm.write(f"🔑 JS secrets for {sub}: {js_count}")
+                    except Exception as e:
+                        log.warning("Failed to parse Nmap XML for %s: %s", sub, e)
 
-                    # ✅ Report save
-                    report["subdomains"][sub] = {
-                        "scheme": data.get("scheme"),
-                        "resolved_ips": data.get("resolved_ips", []),
-                        "ip_enrichment": data.get("ip_enrichment", []),
-                        "tls": data.get("tls"),
-                        "cms": data.get("cms", []),
-                        "waf": data.get("waf", []),
-                        "pages": data.get("pages", []),
-                        "login_forms": data.get("login_forms", []),
-                        "xss_findings": data.get("xss_findings", []),
-                        "sqli_findings": data.get("sqli_findings", []),
-                        "cves": data.get("cves", []),
-                        "risk": data.get("risk"),
-                        "httpx": data.get("httpx", []),
-                        "nuclei": data.get("nuclei", []),
-                        "masscan": data.get("masscan", {}),
-                        "nmap_raw": data.get("nmap_raw"),
-                        "nmap_structured": data.get("nmap_structured"),
-                        "security_headers": data.get("security_headers", {}),
-                        "cookies": data.get("cookies", []),
-                        "cors_findings": data.get("cors_findings", []),
-                        "dns_audit": data.get("dns_audit", {}),
-                        "service_checks": data.get("service_checks", {}),
-                        "takeover": data.get("takeover", {}),
-                        "robots_sitemap": data.get("robots_sitemap", {}),
-                        "http_methods": data.get("http_methods", []),
-                        "open_redirects": data.get("open_redirects", []),
-                        "js_secrets": data.get("js_secrets", []),
-                        "dir_bruteforce": data.get("dir_bruteforce", []),
-                        "screenshots": data.get("screenshots", []),
-                        "shodan": data.get("shodan", {}),
-                        "cloud_buckets": data.get("cloud_buckets", []),
-                        "param_discovery": data.get("param_discovery", []),
-                        "theharvester": data.get("theharvester", {}),
-                        "jwt_findings": data.get("jwt_findings", []),
-                        "dom_xss": data.get("dom_xss", []),
-                    }
-
-                    safe_sub = sub.replace("/", "_").replace(":", "_")
-
-                    # Save raw nmap per sub
-                    nmap_base_dir = base_dir / "nmap"
-                    nmap_base_dir.mkdir(parents=True, exist_ok=True)
-                    with open(nmap_base_dir / f"nmap_{safe_sub}.txt", "w", encoding="utf-8") as f:
-                        f.write(data.get("nmap_raw", ""))
-                    
-                    xml_path = data.get("nmap_xml")
-
-                    log.info("Nmap XML saved → %s", xml_path)
-
-                    if xml_path and xml_path.exists() and xml_path.stat().st_size > 50:
-
-                        try:
-                            parsed = parse_nmap_xml(xml_path)
-
-                            json_path = nmap_base_dir / f"nmap_{safe_sub}.json"
-
-                            with open(json_path, "w") as jf:
-                                json.dump(parsed, jf, indent=2)
-
-                            log.info("Nmap JSON saved → %s", json_path)
-
-                        except Exception as e:
-                            log.warning("Failed to parse Nmap XML for %s: %s", sub, e)
-
-                except Exception as e:
-                    tqdm.write(f"❌ Error analyzing {sub}: {e}")
-                    log.error("Error analyzing %s: %s", sub, e)
+            except Exception as e:
+                tqdm.write(f"❌ Error analyzing {sub}: {e}")
+                log.error("Error analyzing %s: %s", sub, e)
 
 
     json_path = base_dir / "report.json"
     log.info("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
     log.info("Writing JSON report → %s", json_path)
     if write_json:
-        with open(json_path, "w", encoding="utf-8") as f:
-            json.dump(report, f, indent=2)
+        _write_json(json_path, report)
         size = file_size_mb(json_path)
         log.info("JSON written (%.2f MB)", size)
 

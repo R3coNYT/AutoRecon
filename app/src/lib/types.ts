@@ -1,0 +1,206 @@
+export type NmapMode = "auto" | "full" | "top200" | "custom";
+export type RiskLevel = "HIGH" | "MEDIUM" | "LOW" | "POTENTIAL";
+export type Severity = "critical" | "high" | "medium" | "low" | "info";
+export type LogLevel = "info" | "warning" | "error";
+
+export interface ScanRequest {
+  client: string;
+  target: string;
+  nmapMode: NmapMode;
+  nmapArgs: string;
+  options: Record<string, boolean>;
+}
+
+/** Events of the engine, plus those the shell adds (see scan.rs). `at` is seconds since the scan started. */
+export type EngineEvent =
+  | { type: "requested"; request: ScanRequest }
+  | { type: "clock"; at: number }
+  | { type: "stopping" }
+  | { type: "lost"; detail: string }
+  /** `ai`: ChatGPT runs this scan, without the standard steps */
+  | { type: "started"; request: ScanRequest; outputDir: string; ai?: boolean }
+  | { type: "step"; at: number; host: string; name: string; state: "running" | "done" | "failed" | "skipped"; reason?: string }
+  | { type: "log"; at: number; level: LogLevel; text: string }
+  | { type: "host_done"; at: number; host: string; ports: number; cves: number; risk: Risk | null }
+  | { type: "host_failed"; at: number; host: string; reason: string }
+  | {
+      type: "finished";
+      at: number;
+      state: "completed" | "cancelled" | "failed" | "no_hosts";
+      reason?: string;
+    };
+
+export interface Risk {
+  score: number;
+  level: RiskLevel;
+  reasons?: string[];
+}
+
+export interface Port {
+  port: number;
+  proto: string;
+  service: string;
+  product?: string | null;
+  version?: string | null;
+}
+
+/** One entry of `subdomains` in report.json. Old or partial reports may miss any field. */
+export interface HostReport {
+  resolved_ips?: string[] | null;
+  nmap_structured?: { open_ports?: Port[] | null; error?: string } | null;
+  risk?: Risk | null;
+  cms?: string[] | null;
+  waf?: string[] | null;
+  cves?:
+    | {
+        id: string;
+        cvss_score?: number | null;
+        /** Older reports */
+        cvss?: { score?: number | null } | null;
+        summary?: string;
+        confirmed?: boolean;
+      }[]
+    | null;
+  nuclei?: { info?: { name?: string; severity?: string }; "matched-at"?: string }[] | null;
+  xss_findings?: { url: string; parameter?: string; evidence?: string }[] | null;
+  sqli_findings?: { url: string; parameter?: string; evidence?: string }[] | null;
+  cors_findings?: { url: string; severity?: string; warning?: string }[] | null;
+  js_secrets?: { type: string; source: string }[] | null;
+  open_redirects?: { url: string; parameter?: string }[] | null;
+  http_methods?: { url: string; method: string; severity?: string; warning?: string }[] | null;
+  httpx?: { url: string; title?: string; status_code?: number; webserver?: string }[] | null;
+  security_headers?: {
+    missing?: { header: string; risk?: string; desc?: string }[];
+    present?: string[];
+  } | null;
+  cookies?: { name: string; missing_flags?: string[]; severity?: string }[] | null;
+  dom_xss?: { url: string; context?: string }[] | null;
+  jwt_findings?: { source?: string; issues?: string[]; severity?: string }[] | null;
+  takeover?: { vulnerable?: boolean | "potential"; warning?: string; cname?: string | null } | null;
+  service_checks?: Record<string, { warning?: string | null; note?: string } | null> | null;
+  cloud_buckets?: { url: string; public?: boolean; severity?: string }[] | null;
+  dns_audit?: {
+    zone_transfer?: { warning?: string | null } | null;
+    email_security?: Record<string, { warning?: string | null } | null> | null;
+    wildcard?: { warning?: string | null } | null;
+  } | null;
+  shodan?: Record<string, { vulns?: string[] | null }> | null;
+  tls?: { protocol?: string; not_after?: string; cert_expired?: boolean | null; error?: string } | null;
+}
+
+export interface Report {
+  /** Folder of the scan inside results/ */
+  id: string;
+  /** Null for a scan made by the CLI without a client folder */
+  client: string | null;
+  target: string;
+  /** ISO date, or milliseconds when only the folder date is known */
+  generatedAt: string | number | null;
+  partial?: boolean;
+  /** Driven by ChatGPT: its report is a file, there are no hosts */
+  ai?: boolean;
+  /** Why report.json could not be read */
+  error?: string | null;
+  hosts: Record<string, HostReport>;
+  files: { name: string; size: number }[];
+}
+
+export interface Listing {
+  clients: string[];
+  reports: Report[];
+}
+
+export interface EngineStatus {
+  state: "current" | "outdated" | "newer" | "incomplete" | "missing";
+  version: string | null;
+  required: string;
+  path: string;
+  canScan: boolean;
+  /** Whether this account may write in the folder of the engine */
+  writable: boolean;
+  /** Whether restarting as administrator would give more rights */
+  canElevate: boolean;
+}
+
+export type SetupStep = "engine" | "python" | "packages" | "files";
+
+export type SetupEvent =
+  | { type: "step"; name: SetupStep }
+  | { type: "progress"; percent: number }
+  | { type: "log"; text: string };
+
+export interface SetupFailure {
+  message: string;
+  needsAdmin: boolean;
+}
+
+/** What runs besides scans */
+export type JobRequest =
+  | { action: "plugin"; id: string; values: Record<string, string> }
+  | { action: "map"; client: string; target: string; replace: boolean }
+  | { action: "install"; tool: string };
+
+export type JobEvent =
+  | { type: "requested"; request: JobRequest }
+  | { type: "started" }
+  | { type: "clock"; at: number }
+  | { type: "stopping" }
+  | { type: "lost"; detail: string }
+  | { type: "log"; text: string }
+  | { type: "finished"; state: "completed" | "cancelled" | "failed"; reason?: string };
+
+export type ImageKind = "logo" | "sign";
+
+/** Shared with the CLI. API keys never come back from the engine, only whether there is one. */
+export interface Settings {
+  nmapMode: NmapMode;
+  nmapArgs: string;
+  shodanKey: boolean;
+  ai: boolean;
+  openaiKey: boolean;
+  model: string;
+  language: string;
+  /** On the cover of the PDF reports */
+  name: string;
+  images: Record<ImageKind, boolean>;
+}
+
+/** An empty key removes the saved one. */
+export type SettingsChanges = Partial<
+  Omit<Settings, "images" | "shodanKey" | "openaiKey"> & { shodanKey: string; openaiKey: string }
+>;
+
+export interface Tool {
+  name: string;
+  usedFor: string;
+  required: boolean;
+  aiOnly: boolean;
+  installed: boolean;
+  version: string | null;
+  /** Where the app would install it from. Null when it cannot, `manual` then says what to do. */
+  source: string | null;
+  manual: string | null;
+}
+
+export interface Plugin {
+  id: string;
+  name: string;
+  description: string;
+  /** Null when the plugin only runs in the CLI */
+  form: { action: string; fields: { name: string; label: string; type: "target" | "text"; placeholder: string }[] } | null;
+  screen: "mapping" | null;
+  error: string | null;
+}
+
+export interface NetworkMap {
+  /** client/folder */
+  id: string;
+  client: string;
+  target: string;
+  hosts: number | null;
+  generatedAt: number;
+  /** Folders of the client that have a PDF report, the one of the same target first */
+  reports: string[];
+  /** Those that already include this map */
+  attached: string[];
+}

@@ -1,12 +1,9 @@
 import os
 import sys
 import shutil
-import re
 import subprocess
-import zipfile
 import questionary
 import logging
-from datetime import datetime
 from pathlib import Path
 from rich.console import Console
 from rich.progress import Progress, SpinnerColumn, TextColumn
@@ -15,6 +12,9 @@ from core.banner import print_banner
 from core.plugin_loader import load_plugins
 from core.result_browser import browse_results
 from core.client_folder_select import select_or_create_client_folder
+from core.engine import EngineBusy, scan_lock
+from core.scan_prep import prepare_output_dir
+from core.settings import ensure_env_file, nmap_env, set_env_values
 from core.nmap_scan import resolve_nmap_mode_from_env, split_custom_args
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -148,41 +148,21 @@ def handle_recon():
         if not target:
             return
     
-    safe_target = re.sub(r"[^a-zA-Z0-9._-]", "_", target)
-    output_dir = client_folder / safe_target
-
-    # ── Backup previous scan results as a ZIP ─────────────────────────────
-    if output_dir.exists():
-        # Collect items to archive (everything except backup/)
-        items_to_backup = [p for p in output_dir.iterdir() if p.name != "backup"]
-        if items_to_backup:
-            ts = datetime.now().strftime("%Y%m%d-%H%M%S")
-            was_ai = (output_dir / "ai_scan").exists()
-            prefix = "ai_" if was_ai else ""
-            zip_name = f"{prefix}{safe_target}_{ts}.zip"
-            backup_dir = output_dir / "backup"
-            backup_dir.mkdir(parents=True, exist_ok=True)
-            zip_path = backup_dir / zip_name
-            with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
-                for item in items_to_backup:
-                    if item.is_dir():
-                        for file in item.rglob("*"):
-                            zf.write(file, file.relative_to(output_dir))
-                    else:
-                        zf.write(item, item.relative_to(output_dir))
-            # Remove backed-up content (keep backup/ intact)
-            for item in items_to_backup:
-                if item.is_dir():
-                    shutil.rmtree(item)
-                else:
-                    item.unlink()
-    else:
-        output_dir.mkdir(parents=True)
-
     try:
-        (output_dir / "target.txt").write_text(target, encoding="utf-8")
-    except Exception:
-        pass
+        with scan_lock():
+            _prepare_and_scan(client_folder, target)
+    except EngineBusy as e:
+        console.print(f"\n[bold red]{e}[/bold red]")
+
+    questionary.press_any_key_to_continue().ask()
+
+
+def _prepare_and_scan(client_folder, target):
+    try:
+        output_dir = prepare_output_dir(client_folder, target)
+    except ValueError as e:
+        console.print(f"\n[bold red]{e}[/bold red]")
+        return
 
     # Nmap mode set in Config (.env) is used as-is; otherwise ask as before
     nmap_mode, nmap_custom_args = resolve_nmap_mode_from_env()
@@ -214,7 +194,6 @@ def handle_recon():
     recon_main(args)
 
     console.print("\n[bold green]Scan completed.[/bold green]")
-    questionary.press_any_key_to_continue().ask()
 
 
 # =========================
@@ -237,36 +216,9 @@ def _describe_nmap_mode(mode, custom_args=""):
 def _ensure_env_file():
     # Locate .env — same logic as main.py
     env_file = BASE_DIR / ".env"
-    if not env_file.exists():
-        env_example = BASE_DIR / ".env.example"
-        if env_example.exists():
-            shutil.copy(env_example, env_file)
-            console.print(f"[bold yellow].env created from .env.example[/bold yellow]")
-        else:
-            env_file.touch()
-            console.print(f"[bold yellow].env created (empty)[/bold yellow]")
+    if ensure_env_file(env_file):
+        console.print("[bold yellow].env created[/bold yellow]")
     return env_file
-
-
-def _set_env_values(env_file, values):
-    """Update KEY=value lines in .env (case-insensitive key match), appending missing keys."""
-    lines = env_file.read_text(encoding="utf-8").splitlines()
-    remaining = dict(values)
-    for i, line in enumerate(lines):
-        m = re.match(r"^\s*([A-Za-z_][A-Za-z0-9_]*)\s*=", line)
-        if not m:
-            continue
-        for key in list(remaining):
-            if m.group(1).upper() == key:
-                lines[i] = f"{key}={remaining.pop(key)}"
-                break
-    if remaining:
-        if lines and lines[-1].strip():
-            lines.append("")
-        if not any("Nmap" in l and l.lstrip().startswith("#") for l in lines):
-            lines.append("# ── Nmap ────────────────────────────────────────────────────────────────")
-        lines += [f"{k}={v}" for k, v in remaining.items()]
-    env_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def _reload_env(env_file):
@@ -331,12 +283,7 @@ def handle_nmap_config():
             return
         custom_args = custom_args.strip()
 
-    _set_env_values(env_file, {
-        "FULL_NMAP_SCAN":    "true" if mode == "full" else "false",
-        "TOP_200_NMAP_SCAN": "true" if mode == "top200" else "false",
-        "CUSTOM_NMAP_SCAN":  "true" if mode == "custom" else "false",
-        "CUSTOM_NMAP_ARGS":  custom_args or "",
-    })
+    set_env_values(env_file, {**nmap_env(mode), "CUSTOM_NMAP_ARGS": custom_args or ""})
     console.print(f"\n[bold green]Nmap mode saved:[/bold green] {_describe_nmap_mode(mode, custom_args)}")
     _reload_env(env_file)
     questionary.press_any_key_to_continue().ask()
