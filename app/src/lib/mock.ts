@@ -1,0 +1,147 @@
+import type { Report } from "./types";
+
+/** Mockup only: invented reports on reserved domains and addresses. */
+const files: Report["files"] = [
+  { name: "report.pdf", size: "1.8 MB", kind: "pdf" },
+  { name: "report.json", size: "412 KB", kind: "json" },
+  { name: "nmap/nmap_acme.example.txt", size: "6 KB", kind: "text" },
+  { name: "nmap/nmap_acme.example.xml", size: "19 KB", kind: "text" },
+  { name: "screenshots/acme.example-443.png", size: "240 KB", kind: "image" },
+  { name: "logs/recon.log", size: "88 KB", kind: "text" },
+  { name: "backup/acme.example_20261102-091233.zip", size: "2.1 MB", kind: "archive" },
+];
+
+export const reports: Report[] = [
+  {
+    client: "acme",
+    target: "acme.example",
+    generatedAt: "2026-12-21T16:42:00",
+    files,
+    hosts: {
+      "acme.example": {
+        resolved_ips: ["203.0.113.10"],
+        cms: ["WordPress"],
+        waf: [],
+        risk: {
+          score: 72,
+          level: "HIGH",
+          reasons: [
+            "SQL injection confirmed on 1 parameter",
+            "2 CVEs confirmed for the detected Apache version",
+            "Database port 3306 reachable from the Internet",
+            "No DMARC record: email spoofing possible",
+          ],
+        },
+        nmap_structured: {
+          open_ports: [
+            { port: 22, proto: "tcp", service: "ssh", product: "OpenSSH", version: "8.2p1" },
+            { port: 80, proto: "tcp", service: "http", product: "Apache httpd", version: "2.4.49" },
+            { port: 443, proto: "tcp", service: "https", product: "Apache httpd", version: "2.4.49" },
+            { port: 3306, proto: "tcp", service: "mysql", product: "MySQL", version: null },
+          ],
+        },
+        sqli_findings: [{ url: "https://acme.example/products", parameter: "id" }],
+        cves: [
+          { id: "CVE-2021-42013", cvss_score: 9.8, confirmed: true, summary: "Path traversal in Apache HTTP Server 2.4.49 and 2.4.50." },
+          { id: "CVE-2021-41773", cvss_score: 7.5, confirmed: true, summary: "Path traversal and file disclosure in Apache HTTP Server 2.4.49." },
+          { id: "CVE-2020-15778", cvss_score: 7.8, confirmed: false, summary: "Command injection in scp in OpenSSH through 8.3p1." },
+        ],
+        cors_findings: [{ url: "https://acme.example/api/", severity: "MEDIUM", warning: "Any origin is allowed" }],
+        nuclei: [
+          { info: { name: "WordPress version disclosure", severity: "info" }, "matched-at": "https://acme.example/readme.html" },
+          { info: { name: "Directory listing enabled", severity: "low" }, "matched-at": "https://acme.example/uploads/" },
+        ],
+        httpx: [
+          { url: "https://acme.example", title: "Acme <b>Industries</b>", status_code: 200, webserver: "Apache/2.4.49" },
+          { url: "https://acme.example/wp-login.php", title: "Log In", status_code: 200, webserver: "Apache/2.4.49" },
+          { url: "http://acme.example", title: "301 Moved Permanently", status_code: 301, webserver: "Apache/2.4.49" },
+        ],
+        security_headers: {
+          missing: [
+            { header: "Content-Security-Policy", desc: "Limits what a page can load and run" },
+            { header: "Strict-Transport-Security", desc: "Forces HTTPS on later visits" },
+          ],
+          present: ["X-Content-Type-Options"],
+        },
+        cookies: [{ name: "session_id", missing_flags: ["Secure", "SameSite"], severity: "MEDIUM" }],
+        tls: { protocol: "TLSv1.3", not_after: "Mar  4 12:00:00 2027 GMT", cert_expired: false },
+      },
+      "mail.acme.example": {
+        resolved_ips: ["203.0.113.25"],
+        risk: { score: 21, level: "LOW", reasons: ["No DMARC record: email spoofing possible"] },
+        nmap_structured: {
+          open_ports: [
+            { port: 25, proto: "tcp", service: "smtp", product: "Postfix", version: null },
+            { port: 993, proto: "tcp", service: "imaps", product: "Dovecot", version: null },
+          ],
+        },
+      },
+      "old.acme.example": {
+        resolved_ips: [],
+        nmap_structured: { open_ports: [], error: "Nmap scan timed out." },
+      },
+    },
+  },
+  {
+    client: "acme",
+    target: "203.0.113.0/24",
+    generatedAt: "2026-12-18T10:05:00",
+    partial: true,
+    files: files.slice(1, 3),
+    hosts: {
+      "203.0.113.10": {
+        risk: { score: 38, level: "MEDIUM", reasons: ["SSH reachable from the Internet"] },
+        nmap_structured: { open_ports: [{ port: 22, proto: "tcp", service: "ssh", product: "OpenSSH", version: "9.6" }] },
+      },
+    },
+  },
+  {
+    client: "globex",
+    target: "globex.example",
+    generatedAt: "2026-12-02T14:20:00",
+    files: files.slice(0, 4),
+    hosts: {
+      "globex.example": {
+        resolved_ips: ["203.0.113.80"],
+        waf: ["Cloudflare"],
+        risk: { score: 44, level: "POTENTIAL", reasons: ["3 CVEs match nginx, but its version is unknown"] },
+        nmap_structured: { open_ports: [{ port: 443, proto: "tcp", service: "https", product: "nginx", version: null }] },
+      },
+    },
+  },
+  {
+    client: "internal-lab",
+    target: "192.168.56.20",
+    generatedAt: "2026-11-27T09:12:00",
+    files: files.slice(0, 2),
+    hosts: {
+      "192.168.56.20": {
+        resolved_ips: ["192.168.56.20"],
+        risk: { score: 8, level: "LOW", reasons: [] },
+        nmap_structured: { open_ports: [{ port: 22, proto: "tcp", service: "ssh", product: "OpenSSH", version: "9.9" }] },
+      },
+    },
+  },
+];
+
+export interface Tool {
+  name: string;
+  version: string | null;
+  usedFor: string;
+  required?: boolean;
+  manual?: string;
+}
+
+export const tools: Tool[] = [
+  { name: "Nmap", version: "7.95", usedFor: "Ports and services", required: true },
+  { name: "masscan", version: "1.3.2", usedFor: "Fast port discovery" },
+  { name: "httpx", version: "1.9.0", usedFor: "Web service detection" },
+  { name: "nuclei", version: "3.7.1", usedFor: "Known vulnerabilities" },
+  { name: "sqlmap", version: "1.10", usedFor: "SQL injection" },
+  { name: "Sublist3r", version: "1.1", usedFor: "Subdomains" },
+  { name: "arjun", version: null, usedFor: "Hidden parameters" },
+  { name: "gowitness", version: null, usedFor: "Screenshots" },
+  { name: "gobuster", version: "3.8", usedFor: "Hidden directories" },
+  { name: "Chromium", version: "143", usedFor: "DOM XSS" },
+  { name: "theHarvester", version: null, usedFor: "Emails and public hosts", manual: "Install it from its project page, then check again." },
+];

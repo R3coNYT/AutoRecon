@@ -1,0 +1,30 @@
+import { describe, expect, it } from "vitest";
+import { collectFindings, severityFromCvss } from "./findings";
+
+describe("collectFindings", () => {
+  it("returns nothing for an empty or null-filled report", () => {
+    expect(collectFindings({})).toEqual([]);
+    expect(collectFindings({ cves: null, nuclei: null, xss_findings: null })).toEqual([]);
+  });
+
+  it("merges every source, most severe first", () => {
+    const findings = collectFindings({
+      cves: [{ id: "CVE-2000-0001", cvss_score: 5, summary: "x", confirmed: true }],
+      nuclei: [{ info: { name: "Exposed panel", severity: "info" }, "matched-at": "http://a" }],
+      sqli_findings: [{ url: "http://a", parameter: "id" }],
+    });
+    expect(findings.map((f) => f.severity)).toEqual(["high", "medium", "info"]);
+  });
+
+  it("does not trust an unknown severity", () => {
+    expect(collectFindings({ nuclei: [{ info: { name: "x", severity: "weird" } }] })[0].severity).toBe("info");
+  });
+
+  it("flags a CVE whose version was not confirmed", () => {
+    expect(collectFindings({ cves: [{ id: "CVE-2000-0002", confirmed: false }] })[0].confirmed).toBe(false);
+  });
+});
+
+it("maps CVSS scores", () => {
+  expect([9.8, 7, 4, 0.1, null].map(severityFromCvss)).toEqual(["critical", "high", "medium", "low", "info"]);
+});

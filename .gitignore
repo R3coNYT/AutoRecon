@@ -9,3 +9,7 @@ __pycache__/
 # Output directories
 output/
 results/
+
+# Desktop app
+app/node_modules/
+app/dist/
