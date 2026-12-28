@@ -130,10 +130,13 @@ Un processus Python par scan ou exécution de plugin. Demande JSON sur l'entrée
 | Événement | Contenu |
 |---|---|
 | `started` | cible, mode, dossier de sortie |
-| `step` | hôte, nom de l'étape, état (`running`, `done`, `failed`), durée |
+| `step` | hôte, nom de l'étape, état (`running`, `done`, `failed`), raison en cas d'échec |
 | `log` | niveau, texte |
 | `host_done` | hôte, ports ouverts, nombre de CVE, score de risque |
+| `host_failed` | hôte, raison |
 | `finished` | état (`completed`, `cancelled`, `failed`, `no_hosts`), raison, chemins des rapports |
+
+Tous les messages après `started` portent `at`, le nombre de secondes depuis le début. Une seconde ligne d'entrée, `{"action": "stop"}`, arrête le scan ; fermer l'entrée standard l'arrête aussi. Si aucun hôte n'a pu être analysé, ou si nmap a échoué sur tous, l'état est `failed`.
 
 La sortie standard est réservée à ces messages. Les `print`, barres de progression et couleurs du moteur sont redirigés vers les logs. Si le processus se termine sans `finished`, l'app affiche un échec avec les dernières lignes de log.
 

@@ -12,6 +12,7 @@ tqdm
 rich
 pypdf
 questionary
+psutil
 sqlmap
 
 # Sublist3r
