@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { NmapModePicker } from "../components/NmapModePicker";
+import { Select } from "../components/Select";
 import { Field, Header } from "../components/ui";
 import { date } from "../lib/format";
 import { reports, tools } from "../lib/mock";
@@ -49,12 +50,15 @@ export function NewScan(props: {
           <section className="form-main">
             <div className="pair">
               <Field label="Client" htmlFor="client">
-                <select id="client" value={client} onChange={(e) => setClient(e.target.value)}>
-                  {clients.map((name) => (
-                    <option key={name}>{name}</option>
-                  ))}
-                  <option value={NEW_CLIENT}>New client…</option>
-                </select>
+                <Select
+                  id="client"
+                  value={client}
+                  options={[
+                    ...clients.map((name) => ({ value: name, label: name })),
+                    { value: NEW_CLIENT, label: "New client…" },
+                  ]}
+                  onChange={setClient}
+                />
               </Field>
               {client === NEW_CLIENT && (
                 <Field label="Client name" htmlFor="new-client" error={submitted ? clientError : null}>

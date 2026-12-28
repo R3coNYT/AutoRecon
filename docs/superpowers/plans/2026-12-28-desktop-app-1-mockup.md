@@ -55,4 +55,4 @@
 
 - [x] Captures de chaque écran en 1200×760 et 900×600, thèmes sombre et clair
 - [x] Correction en un lot, puis une seule nouvelle vérification
-- [ ] Validation par l'utilisateur
+- [x] Validation par l'utilisateur

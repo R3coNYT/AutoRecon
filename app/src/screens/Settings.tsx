@@ -1,10 +1,14 @@
 import { useState } from "react";
 import { NmapModePicker } from "../components/NmapModePicker";
+import { Select } from "../components/Select";
 import { Field, Header, Notice } from "../components/ui";
 import type { NmapMode } from "../lib/types";
 import { validateNmapArgs } from "../lib/validate";
 
-const LANGUAGES = ["English", "French", "Spanish", "German", "Italian", "Portuguese"];
+const LANGUAGES = ["English", "French", "Spanish", "German", "Italian", "Portuguese"].map((name) => ({
+  value: name,
+  label: name,
+}));
 
 const saved = {
   mode: "auto" as NmapMode,
@@ -123,11 +127,12 @@ export function SettingsScreen() {
                     <input id="model" className="mono" value={form.model} onChange={(e) => set({ model: e.target.value })} />
                   </Field>
                   <Field label="Report language" htmlFor="language">
-                    <select id="language" value={form.language} onChange={(e) => set({ language: e.target.value })}>
-                      {LANGUAGES.map((language) => (
-                        <option key={language}>{language}</option>
-                      ))}
-                    </select>
+                    <Select
+                      id="language"
+                      value={form.language}
+                      options={LANGUAGES}
+                      onChange={(language) => set({ language })}
+                    />
                   </Field>
                 </div>
               </>

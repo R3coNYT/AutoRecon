@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { Select } from "../components/Select";
 import { Field, Header, Notice } from "../components/ui";
 import { date } from "../lib/format";
 import { reports } from "../lib/mock";
@@ -70,7 +71,10 @@ const maps = [
   { client: "internal-lab", target: "192.168.56.0/24", date: "2026-11-27T09:40:00", hosts: 5 },
 ];
 
+const clients = [...new Set(reports.map((report) => report.client))].map((name) => ({ value: name, label: name }));
+
 function Mapping() {
+  const [client, setClient] = useState(clients[0].value);
   const [target, setTarget] = useState("");
   const [attached, setAttached] = useState<string | null>(null);
   const existing = maps.find((map) => map.target === target.trim());
@@ -80,11 +84,7 @@ function Mapping() {
       <h2>Map a network</h2>
       <form className="inline-form" onSubmit={(event) => event.preventDefault()}>
         <Field label="Client" htmlFor="map-client">
-          <select id="map-client">
-            {[...new Set(reports.map((report) => report.client))].map((client) => (
-              <option key={client}>{client}</option>
-            ))}
-          </select>
+          <Select id="map-client" value={client} options={clients} onChange={setClient} />
         </Field>
         <Field label="Target" htmlFor="map-target" error={error}>
           <input
