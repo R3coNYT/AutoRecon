@@ -6,6 +6,8 @@ from colorlog import ColoredFormatter
 from tqdm import tqdm
 from pathlib import Path
 
+from core import events
+
 if sys.platform == "win32":
     try:
         os.system("chcp 65001 > nul")
@@ -53,7 +55,8 @@ def setup_logging(target, output_dir=None):
     )
 
     console_handler.setFormatter(formatter)
-    log.addHandler(console_handler)
+    if not events.active():  # the desktop app reads the logs itself
+        log.addHandler(console_handler)
 
     # =========================
     # File logging (CUSTOM DIR)

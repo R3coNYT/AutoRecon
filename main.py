@@ -125,6 +125,7 @@ def main(cli_args=None):
 
     log.info("")
     log.info("Done. Results: %s", result_paths)
+    return result_paths
 
 if __name__ == "__main__":
     main()
