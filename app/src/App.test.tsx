@@ -115,7 +115,7 @@ it("refuses an invalid target, then runs a scan up to its report", async () => {
   await click("Start scan");
   expect(backend.startScan).toHaveBeenCalledWith(expect.objectContaining({ client: "acme", target: "10.0.0.0/24" }));
   await emit(...started);
-  expect(screen.getByText("Running")).toBeTruthy();
+  expect(screen.getByText("Scan in progress")).toBeTruthy();
 
   await click("Stop scan");
   await click("Stop now");
@@ -129,6 +129,51 @@ it("refuses an invalid target, then runs a scan up to its report", async () => {
   );
   await click("Open report");
   expect(backend.readReport).toHaveBeenCalledWith("acme/10.0.0.0_24");
+});
+
+const oneHost = (state: "completed" | "failed", reason?: string): EngineEvent[] => [
+  { type: "step", at: 1, host: "10.0.0.1", name: "Nmap", state: "running" },
+  { type: "step", at: 9, host: "10.0.0.1", name: "Nmap", state: "done" },
+  { type: "host_done", at: 9, host: "10.0.0.1", ports: 2, cves: 1, risk: { score: 72, level: "HIGH" } },
+  { type: "finished", at: 65, state, reason },
+];
+
+it("says what the scan is doing, even once every step is done, then that it is over", async () => {
+  const { emit } = await openApp();
+  await emit(...started);
+  await click(/10\.0\.0\.0\/24/);
+  const [running, done, host, finished] = oneHost("completed");
+  await emit(running);
+  const banner = () => screen.getByText(/^Scan (in progress|completed)/).closest(".scan-banner")!.textContent;
+  expect(banner()).toContain("Nmap");
+  await emit(done, host);
+  expect(banner()).toContain("Writing the report");
+  await emit(finished);
+  expect(banner()).toContain("Scan completed in 1:05");
+  expect(banner()).toContain("2 open ports, 1 CVE");
+  expect(banner()).toContain("High 72");
+  expect(screen.getByRole("button", { name: /10\.0\.0\.0\/24/ }).textContent).toContain("Done");
+  expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull();
+});
+
+it("tells that the scan is over on another screen, and leads to the report", async () => {
+  const { backend, emit } = await openApp();
+  await emit(...started);
+  await click("Settings");
+  await emit(...oneHost("completed"));
+  expect(screen.getByRole("status").textContent).toContain("Scan completed");
+  await click("Open report");
+  expect(backend.readReport).toHaveBeenCalledWith("acme/10.0.0.0_24");
+  expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull();
+});
+
+it("shows why a scan failed", async () => {
+  const { emit } = await openApp();
+  await emit(...started);
+  await emit({ type: "finished", at: 5, state: "failed", reason: "Nmap is missing." });
+  await click("Show scan");
+  expect(screen.getByRole("alert").textContent).toContain("Nmap is missing.");
+  expect(screen.queryByRole("button", { name: "Open report" })).toBeNull();
 });
 
 it("says why a scan could not start", async () => {

@@ -60,6 +60,12 @@ const MAX_LOGS = 5000;
 export const isActive = (state: ScanState) =>
   state.status === "running" || state.status === "stopping";
 
+/** A scan that ended with something to read, even partial. */
+export const hasReport = (state: ScanState) =>
+  state.status !== "idle" &&
+  !isActive(state) &&
+  (state.status === "completed" || state.hosts.some((host) => host.result));
+
 /** Once a scan is over, nothing may still look like it is running. */
 function settle(hosts: Host[], at: number): Host[] {
   return hosts.map((host) => ({

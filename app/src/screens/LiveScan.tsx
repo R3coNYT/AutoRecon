@@ -1,19 +1,10 @@
 import { Check, LoaderCircle, Minus, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { ScanBanner } from "../components/ScanOutcome";
 import { Header, Notice, RiskTag } from "../components/ui";
 import { duration, plural } from "../lib/format";
 import { NMAP_MODES } from "../lib/options";
-import { isActive, type Host, type ScanState, type ScanStatus, type StepState } from "../lib/scanState";
-
-const STATUS: Record<ScanStatus, string> = {
-  idle: "Not started",
-  running: "Running",
-  stopping: "Stopping",
-  completed: "Completed",
-  cancelled: "Stopped",
-  failed: "Failed",
-  no_hosts: "No host found",
-};
+import { isActive, type Host, type ScanState, type StepState } from "../lib/scanState";
 
 const STEP_ICON = {
   running: <LoaderCircle size={14} className="spin" />,
@@ -102,7 +93,6 @@ export function LiveScan(props: { scan: ScanState; onStop: () => void; onReport:
   const active = isActive(scan);
   const host = scan.hosts.find((item) => item.name === selected) ?? scan.hosts[0];
   const logs = onlyProblems ? scan.logs.filter((line) => line.level !== "info") : scan.logs;
-  const finished = scan.hosts.filter((item) => item.result).length;
 
   useEffect(() => {
     const box = logRef.current;
@@ -117,8 +107,6 @@ export function LiveScan(props: { scan: ScanState; onStop: () => void; onReport:
         title={<span className="mono">{scan.request?.target ?? "No scan"}</span>}
         detail={
           <>
-            <span className={`status ${scan.status}`}>{STATUS[scan.status]}</span>
-            <time>{duration(scan.elapsed)}</time>
             <span>{scan.request?.client}</span>
             <span>
               {scan.ai ? "AI scan" : `Nmap ${mode}`}
@@ -145,28 +133,13 @@ export function LiveScan(props: { scan: ScanState; onStop: () => void; onReport:
               </button>
             )
           ) : (
-            <>
-              <button className="button" onClick={props.onAgain}>
-                Scan again
-              </button>
-              {(scan.status === "completed" || finished > 0) && (
-                <button className="button primary" onClick={props.onReport}>
-                  Open report
-                </button>
-              )}
-            </>
+            <button className="button" onClick={props.onAgain}>
+              Scan again
+            </button>
           )
         }
       />
-      {scan.status === "failed" && <Notice kind="error">{scan.reason}</Notice>}
-      {scan.status === "no_hosts" && <Notice kind="warning">{scan.reason}</Notice>}
-      {scan.status === "cancelled" && (
-        <Notice kind="info">
-          {finished > 0
-            ? `Scan stopped. ${plural(finished, "finished host")} kept in a partial report.`
-            : "Scan stopped before any host was finished. The raw output files are kept."}
-        </Notice>
-      )}
+      <ScanBanner scan={scan} onReport={props.onReport} />
       <div className="live">
         {scan.hosts.length > 1 && (
           <ul className="host-list" aria-label="Hosts">

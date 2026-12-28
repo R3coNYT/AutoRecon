@@ -1,7 +1,8 @@
 import { Activity, FolderSearch, Moon, Puzzle, Radar, Settings, Sun, Wrench } from "lucide-react";
 import type { Theme } from "../App";
 import { duration } from "../lib/format";
-import { isActive, type ScanState } from "../lib/scanState";
+import { isActive, type ScanState, type ScanStatus } from "../lib/scanState";
+import { ScanIcon } from "./ScanOutcome";
 
 export type Screen = "new" | "scan" | "results" | "plugins" | "settings" | "tools";
 
@@ -12,6 +13,13 @@ const ITEMS = [
   { id: "settings", label: "Settings", icon: Settings },
   { id: "tools", label: "Tools", icon: Wrench },
 ] as const;
+
+const OUTCOME: Partial<Record<ScanStatus, string>> = {
+  completed: "Done",
+  cancelled: "Stopped",
+  failed: "Failed",
+  no_hosts: "No host",
+};
 
 export function Mark() {
   return (
@@ -60,14 +68,18 @@ export function Sidebar(props: {
         {scan.status !== "idle" && (
           <li className="nav-scan">
             <button
-              className="nav-item"
+              className={`nav-item ${scan.status}`}
               aria-current={props.screen === "scan" ? "page" : undefined}
-              title={`Scan of ${scan.request?.target}`}
+              title={`Scan of ${scan.request?.target}${isActive(scan) ? "" : `: ${OUTCOME[scan.status]}`}`}
               onClick={() => props.onNavigate("scan")}
             >
-              <Activity size={17} aria-hidden="true" className={isActive(scan) ? "live" : undefined} />
+              {isActive(scan) ? (
+                <Activity size={17} aria-hidden="true" className="live" />
+              ) : (
+                <ScanIcon status={scan.status} size={17} />
+              )}
               <span className="truncate">{scan.request?.target}</span>
-              <time>{duration(scan.elapsed)}</time>
+              {isActive(scan) ? <time>{duration(scan.elapsed)}</time> : <b className="outcome">{OUTCOME[scan.status]}</b>}
             </button>
           </li>
         )}
