@@ -1,7 +1,7 @@
 # AutoRecon Desktop : design
 
 Date : 2026-12-28
-Statut : en attente de validation
+Statut : validé le 2026-12-28, avec un moteur unique partagé entre le CLI et l'app
 
 ## 1. But
 
@@ -12,10 +12,12 @@ Proposer AutoRecon sous deux formes, à télécharger séparément :
 
 L'application est autonome : elle fonctionne sur une machine où le CLI n'a jamais été installé.
 
+Le moteur n'est présent qu'une fois par machine. Le premier des deux qui est installé l'installe, le second le réutilise, et il n'est remplacé que s'il n'est pas à jour.
+
 ### Objectifs
 
 - Tout ce que fait le menu du CLI est faisable dans l'app : scan, résultats, plugins, config.
-- Un seul moteur pour les deux. Une correction dans `core/` profite au CLI et à l'app.
+- Un seul moteur pour les deux, installé une seule fois. Une correction dans `core/` profite au CLI et à l'app.
 - L'app apporte ce que le terminal ne permet pas : progression par étape, arrêt propre, résultats lisibles.
 
 ### Hors périmètre de la v1
@@ -29,6 +31,8 @@ L'application est autonome : elle fonctionne sur une machine où le CLI n'a jama
 ### Ce qui serait un échec
 
 - Le CLI change de comportement ou casse après une mise à jour.
+- Installer l'un réinstalle un moteur déjà à jour, ou efface des résultats, un `.env` ou des plugins ajoutés.
+- Désinstaller l'un casse l'autre.
 - Des processus nmap ou masscan continuent de tourner après un arrêt ou la fermeture de l'app.
 - Une page web scannée peut exécuter du code dans l'app.
 - L'app affiche « terminé, 0 résultat » alors que le scan a échoué.
@@ -42,7 +46,8 @@ L'application est autonome : elle fonctionne sur une machine où le CLI n'a jama
 
 | Installation | Pour | Contre |
 |---|---|---|
-| **Autonome (retenue)** | Un seul installeur, aucune dépendance au CLI | Téléchargement plus lourd |
+| **Autonome, moteur partagé (retenue)** | Aucune dépendance au CLI, moteur jamais en double, installeur léger | Internet nécessaire au premier lancement si le moteur est absent |
+| Autonome, moteur inclus dans l'app | Moteur disponible hors ligne | Moteur en double quand le CLI est installé |
 | Compagnon du CLI | Très légère | Inutilisable sans le CLI |
 
 Choix faits par l'utilisateur le 2026-12-28.
@@ -71,17 +76,46 @@ Choix faits par l'utilisateur le 2026-12-28.
 - `app/` : interface et coque Tauri. Nouveau dossier, ignoré par le CLI.
 - `core/` : tout nouveau fichier Python partagé. Les scripts `update.sh` et `update.ps1` copient une liste fixe de fichiers à la racine, mais tout le dossier `core/` : un nouveau fichier Python placé à la racine ne serait pas mis à jour.
 
-### Python embarqué
+### Moteur partagé
 
-L'app contient un Python complet et relogeable (python-build-standalone) avec les dépendances préinstallées. PyInstaller est écarté : le moteur lance Sublist3r avec `sys.executable`, ce qui relancerait l'app au lieu de Python dans un exécutable figé. Les plugins sont eux aussi chargés dynamiquement.
+Le moteur garde l'emplacement et l'organisation actuels du CLI :
 
-La version de Python est fixée à la compilation, et choisie parmi celles pour lesquelles toutes les dépendances s'installent sous Windows et Linux.
+- Windows : `C:\Tools\AutoRecon`
+- Linux : `/opt/autorecon`, appartenant à l'utilisateur
+
+On y trouve le code, l'environnement Python `autorecon_env`, le `.env` et `results/`. Le CLI et l'app partagent donc aussi la configuration et les résultats.
+
+Un fichier `core/VERSION` donne la version du moteur. Un fichier `engine.json`, à la racine, indique quels programmes l'utilisent (`cli`, `app`).
+
+**À l'installation du CLI ou au premier lancement de l'app :**
+
+| Situation | Action |
+|---|---|
+| Aucun moteur | installation |
+| Moteur à jour | réutilisation, rien n'est téléchargé |
+| Moteur plus ancien, ou sans `core/VERSION` | mise à jour sur place |
+| Moteur plus récent que l'app | conservé ; si l'app ne sait pas lui parler, elle demande sa propre mise à jour |
+| Moteur incomplet (Python ou dépendances manquants) | réparation de la partie manquante |
+
+**Règles de mise à jour :**
+
+- Le `.env`, `results/`, `personalize_pdf/`, les plugins ajoutés et leurs résultats ne sont jamais effacés.
+- Les dépendances Python ne sont réinstallées que si `requirements.txt` a changé.
+- Un verrou empêche de mettre à jour pendant un scan, qu'il vienne du CLI ou de l'app.
+- La nouvelle version est préparée à côté puis échangée. En cas d'échec, l'ancienne reste utilisable.
+- L'app demande avant de mettre à jour un moteur existant.
+
+**Désinstallation :** chaque programme retire son nom de `engine.json`. Le moteur reste tant que l'autre l'utilise, et les résultats ne sont jamais supprimés sans demande explicite.
+
+**Sans Python ni git :** le CLI les exige aujourd'hui, pas l'app. Elle télécharge le moteur depuis la release GitHub, avec un Python complet et relogeable (python-build-standalone) si la machine n'en a pas de compatible. PyInstaller est écarté : le moteur lance Sublist3r avec `sys.executable`, ce qui relancerait l'app au lieu de Python dans un exécutable figé.
+
+`install.ps1` et `AutoRecon.sh` doivent accepter un moteur installé par l'app : aujourd'hui ils font un `git clone`, qui échoue dans un dossier déjà rempli sans `.git`. Même adaptation pour `update.ps1` et `update.sh`.
 
 ## 4. Changements dans le moteur
 
 Ils sont limités à ce dont l'app a besoin. Sans l'app, le CLI se comporte comme avant.
 
-1. **Dossier de données configurable.** Le moteur écrit aujourd'hui dans son propre dossier, en lecture seule une fois l'app installée. Une variable `AUTORECON_HOME` déplace `results/`, `.env`, `personalize_pdf/`, les outils téléchargés et les résultats du mapping. Absente, les chemins actuels restent valables.
+1. **Version et verrou.** Ajout de `core/VERSION`, et d'un verrou posé pendant un scan. Les chemins actuels ne changent pas.
 2. **Événements.** Un module `core/events.py` reçoit des événements structurés. Sans abonné, il ne fait rien. `step_timer` y signale le début, la fin et l'échec de chaque étape ; le moteur y ajoute la fin d'analyse de chaque hôte.
 3. **Préparation d'un scan.** La création du dossier cible et l'archivage ZIP du scan précédent sont aujourd'hui dans le menu du CLI (`handle_recon`). Ils passent dans une fonction de `core/` appelée par les deux.
 4. **Rapport partiel.** `report.json` n'est écrit qu'à la fin. Il sera écrit après chaque hôte terminé, avec `"partial": true` tant que le scan n'est pas complet. Un arrêt conserve donc les hôtes déjà analysés.
@@ -138,9 +172,9 @@ Boutons : ouvrir le PDF, ouvrir le dossier, relancer le scan. Un rapport ancien 
 
 **Plugins.** Ping avec sortie en direct. Mapping : lancer, explorer, attacher la cartographie à un rapport PDF. Le mapping efface aujourd'hui l'ancien résultat de la même cible : l'app demande confirmation. Un plugin déclare son formulaire dans son `manifest.json` ; sans formulaire, il est affiché comme « CLI only ».
 
-**Settings.** Mode nmap et arguments, clé Shodan, IA (activation, clé, modèle, langue), personnalisation du PDF, dossier des résultats. Ce dossier peut pointer vers celui du CLI pour retrouver les anciens scans. Les valeurs sont écrites dans le `.env` du dossier de données, au même format que le CLI.
+**Settings.** Mode nmap et arguments, clé Shodan, IA (activation, clé, modèle, langue), personnalisation du PDF. Les valeurs sont écrites dans le `.env` partagé : un réglage changé dans l'app vaut aussi pour le CLI, et inversement.
 
-**Tools.** Chaque outil avec son état, sa version, les fonctions qui en dépendent, et un bouton Install ou des instructions. Un badge dans le menu signale les outils manquants.
+**Tools.** En tête, le moteur : version, emplacement, programmes qui l'utilisent, mise à jour disponible. Ensuite, chaque outil avec son état, sa version, les fonctions qui en dépendent, et un bouton Install ou des instructions. Un badge dans le menu signale les outils manquants.
 
 ## 6. Outils externes
 
@@ -154,7 +188,7 @@ Boutons : ouvrir le PDF, ouvrir le dossier, relancer le scan. Un rapport ancien 
 | theHarvester, sslscan | instructions si non automatisable | paquet système ou instructions |
 | Chromium (XSS DOM) | téléchargé via Playwright | idem |
 
-- Au premier lancement, un assistant propose d'installer ce qui manque. Une connexion Internet est nécessaire à cette étape.
+- Au premier lancement, un assistant vérifie le moteur (réutilisé, à mettre à jour ou à installer), puis propose d'installer les outils qui manquent. Une connexion Internet est nécessaire à cette étape.
 - Rien n'est installé sans clic. Un outil déjà présent sur la machine est réutilisé.
 - Chaque téléchargement a une version fixée et une empreinte SHA-256 vérifiée avant usage.
 - Ces outils ne sont pas inclus dans l'installeur, à cause de leurs licences de redistribution.
@@ -175,7 +209,8 @@ Boutons : ouvrir le PDF, ouvrir le dossier, relancer le scan. Un rapport ancien 
 
 - **Windows x64 :** installeur `.exe`, par utilisateur, sans droits administrateur.
 - **Linux x64 :** `.deb` et AppImage. Cibles : Ubuntu 22.04+, Debian 12+, Kali.
-- **Données :** `%LOCALAPPDATA%\AutoRecon` sous Windows, `~/.local/share/autorecon` sous Linux. La désinstallation ne supprime pas les résultats.
+- **Moteur :** archive publiée avec chaque release, avec son empreinte SHA-256. L'installeur de l'app ne le contient pas.
+- **Droits :** sous Linux, créer `/opt/autorecon` demande le mot de passe une fois, comme avec le CLI.
 - **CI :** GitHub Actions teste et compile sur Windows et Ubuntu 22.04. Un tag `app-v*` crée une release GitHub en brouillon, publiée à la main.
 - **README :** deux sections de téléchargement, CLI et application.
 - L'installeur Windows n'est pas signé en v1 : SmartScreen affichera un avertissement. Un certificat payant pourra le supprimer plus tard.
@@ -183,8 +218,9 @@ Boutons : ouvrir le PDF, ouvrir le dossier, relancer le scan. Un rapport ancien 
 
 ## 9. Tests
 
-- **Python :** événements, rapport partiel, chemins avec et sans `AUTORECON_HOME`, sortie standard limitée au JSON, préparation d'un scan. Les outils externes sont simulés.
+- **Python :** événements, rapport partiel, sortie standard limitée au JSON, préparation d'un scan. Les outils externes sont simulés.
 - **CLI :** des tests fixent le comportement actuel avant toute modification du moteur.
+- **Moteur partagé :** CLI puis app, app puis CLI, moteur ancien, plus récent, incomplet, mise à jour interrompue, désinstallation de l'un. À chaque fois, `.env`, résultats et plugins ajoutés sont intacts.
 - **Rust :** arrêt de toute la descendance, moteur qui plante, validation des commandes et des chemins.
 - **Interface :** rapports complets, partiels, anciens, et contenant du HTML hostile.
 - **Bout en bout :** un vrai scan de `127.0.0.1` sur chaque système, avec une app installée depuis son paquet.
@@ -192,10 +228,10 @@ Boutons : ouvrir le PDF, ouvrir le dossier, relancer le scan. Un rapport ancien 
 ## 10. Étapes de réalisation
 
 1. **Maquette :** les écrans avec de fausses données, à valider visuellement avant de continuer.
-2. **Moteur :** chemins, événements, arrêt, rapport partiel, et tests du CLI.
+2. **Moteur :** version, verrou, événements, arrêt, rapport partiel, et tests du CLI.
 3. **Scan et résultats :** la maquette branchée au vrai moteur.
 4. **Plugins, Settings et Tools.**
-5. **Paquets :** Python embarqué, installeurs, CI, README.
+5. **Paquets :** moteur partagé, installeurs de l'app, adaptation des scripts du CLI, CI, README.
 
 Chaque étape laisse le CLI utilisable et peut faire l'objet de sa propre PR.
 
@@ -204,7 +240,7 @@ Chaque étape laisse le CLI utilisable et peut faire l'objet de sa propre PR.
 - Interface en anglais, comme le CLI.
 - React et TypeScript pour l'interface.
 - Un seul scan à la fois.
-- Résultats séparés de ceux du CLI par défaut, avec la possibilité de les partager.
+- Configuration et résultats partagés avec le CLI, conséquence du moteur unique.
 - Pas de mise à jour automatique en v1.
 - Outils externes installés au premier lancement plutôt qu'inclus.
 
