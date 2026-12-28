@@ -31,14 +31,34 @@ AutoRecon includes:
 
 # 🚀 Installation
 
-## Linux/MacOs
+AutoRecon exists as a **CLI** and as a **desktop app**. Install one or both: they share the same engine, settings and results, in `C:\Tools\AutoRecon` on Windows and `/opt/autorecon` on Linux. The second one you install reuses the engine that is already there, and only updates it if it is older.
+
+## Desktop app (Windows, Linux)
+
+Download it from the [releases page](https://github.com/R3coNYT/AutoRecon/releases):
+
+| System | File |
+|------|------|
+| Windows 10/11, 64-bit | `AutoRecon_<version>_x64-setup.exe` |
+| Ubuntu 22.04+, Debian 12+, Kali, 64-bit | `AutoRecon_<version>_amd64.deb` |
+| Other 64-bit Linux | `AutoRecon_<version>_amd64.AppImage` |
+
+On the first launch, the app installs the engine if there is none, with its own Python if the computer has no suitable one. The **Tools** screen then installs the scanning tools you choose. Only Nmap is required.
+
+- Windows shows a SmartScreen warning because the installer is not signed. Each release has a `SHA256SUMS` file to check what you downloaded.
+- On Linux, the app asks for your password to create `/opt/autorecon` and to install system packages.
+- Uninstalling the app never deletes your results. The engine stays while the CLI uses it.
+
+## CLI
+
+### Linux/MacOs
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/R3coNYT/AutoRecon/main/AutoRecon.sh | bash
 ```
 
 
-## Windows
+### Windows
 
 ```bash
 powershell -ExecutionPolicy Bypass -Command "iwr https://raw.githubusercontent.com/R3coNYT/AutoRecon/main/install.ps1 -UseBasicParsing | iex"
@@ -347,7 +367,29 @@ AutoRecon Console
 
 # 🚀 Uninstall
 
-## Linux
+## Desktop app
+
+Remove it like any other program. On Windows, the uninstaller offers to remove the engine too when the CLI does not use it, and keeps your results.
+
+## CLI, when you keep the desktop app
+
+They share the same folder, so do **not** delete it. Tell the engine that the CLI is gone, then remove the command:
+
+```bash
+# Linux
+cd /opt/autorecon && autorecon_env/bin/python3 -m core.install leave --program cli && sudo rm -f /usr/local/bin/AutoRecon
+```
+
+```powershell
+# Windows
+cd C:\Tools\AutoRecon; .\autorecon_env\Scripts\python.exe -m core.install leave --program cli; Remove-Item AutoRecon.bat
+```
+
+## Everything
+
+⚠️ These commands also delete your scan results, your settings and the engine of the desktop app. Save `results/` first if you want to keep it.
+
+### Linux
 
 ```bash
 sudo rm -f /usr/local/bin/AutoRecon
@@ -357,7 +399,7 @@ sudo rm -rf /opt/autorecon
 rm -rf ~/nuclei-templates
 ```
 
-## MacOs
+### MacOs
 
 ```bash
 rm -f ~/.local/bin/AutoRecon
@@ -367,7 +409,7 @@ rm -rf ~/Tools/AutoRecon
 rm -rf ~/nuclei-templates
 ```
 
-## Windows
+### Windows
 
 ```bash
 Remove-Item "C:\Tools\AutoRecon" -Recurse -Force
@@ -380,6 +422,22 @@ Remove-Item "C:\Tools\bin\pcre.dll" -Force
 Remove-Item "C:\Tools\bin\masscan-ng.ilk" -Force
 Remove-Item "C:\Tools\bin\masscan-ng.pdb" -Force
 ```
+
+---
+
+# 🛠 Development
+
+- `core/`: the engine, used by the CLI and the app. **Raise `core/VERSION` whenever the engine changes**: this is how the app knows that an installed engine is too old.
+- `app/`: the desktop app (Tauri, Rust and React).
+
+```bash
+pip install -r requirements-dev.txt && python -m pytest    # engine
+cd app && npm ci && npm test                               # interface
+cd app/src-tauri && cargo test                             # shell, after "npm run build"
+cd app && npx tauri dev                                    # app, with the engine of this folder
+```
+
+To release the app, set its version in `app/src-tauri/Cargo.toml` and push the matching tag, such as `app-v0.1.0`. GitHub Actions tests it, makes the packages and prepares a draft release to publish by hand.
 
 ---
 

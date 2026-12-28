@@ -1,7 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "AutoRecon",
-  "version": "0.1.0",
   "identifier": "com.r3con.autorecon",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -27,7 +26,40 @@
   },
   "bundle": {
     "active": true,
-    "targets": ["nsis", "deb", "appimage"],
-    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.ico"]
+    "targets": [
+      "nsis",
+      "deb",
+      "appimage"
+    ],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico"
+    ],
+    "publisher": "R3coN",
+    "homepage": "https://github.com/R3coNYT/AutoRecon",
+    "category": "Utility",
+    "shortDescription": "Automated reconnaissance and security audit",
+    "longDescription": "Runs AutoRecon scans and shows their results. Shares its engine with the AutoRecon CLI.",
+    "windows": {
+      "nsis": {
+        "installMode": "currentUser",
+        "installerIcon": "icons/icon.ico",
+        "installerHooks": "installer/hooks.nsh"
+      }
+    },
+    "linux": {
+      "deb": {
+        "depends": [
+          "libpango-1.0-0",
+          "libpangoft2-1.0-0"
+        ],
+        "recommends": [
+          "pkexec | policykit-1"
+        ],
+        "preRemoveScript": "installer/prerm.sh"
+      }
+    }
   }
 }

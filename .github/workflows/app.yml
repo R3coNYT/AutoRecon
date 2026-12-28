@@ -1,0 +1,173 @@
+# Tests the engine and the desktop app on Windows and Linux, then makes the packages.
+# A tag such as app-v0.1.0 also creates a draft release, to be checked and published by hand.
+name: AutoRecon
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ["app-v*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  engine:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-22.04, python: "3.10" }
+          - { os: ubuntu-24.04, python: "3.14" }
+          - { os: windows-latest, python: "3.13" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - run: pip install -r requirements-dev.txt
+      - run: python -m pytest -q
+
+  archive:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      url: ${{ steps.make.outputs.url }}
+      sha256: ${{ steps.make.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: make
+        env:
+          TAG: ${{ github.ref_name }}
+          TAGGED: ${{ github.ref_type == 'tag' }}
+        run: |
+          version="app-v$(sed -n 's/^version = "\(.*\)"/\1/p' app/src-tauri/Cargo.toml | head -n 1)"
+          if [ "$TAGGED" = true ] && [ "$TAG" != "$version" ]; then
+            echo "::error::The tag is $TAG but Cargo.toml says $version"
+            exit 1
+          fi
+          read -r sha256 file < <(python3 app/scripts/build_engine.py engine)
+          echo "url=https://github.com/$GITHUB_REPOSITORY/releases/download/$version/$file" >> "$GITHUB_OUTPUT"
+          echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: engine
+          path: engine/
+          if-no-files-found: error
+
+  app:
+    needs: archive
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, windows-latest] # the oldest supported Linux: packages run on newer ones
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      AUTORECON_ENGINE_URL: ${{ needs.archive.outputs.url }}
+      AUTORECON_ENGINE_SHA256: ${{ needs.archive.outputs.sha256 }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            app/src-tauri/target
+          key: ${{ matrix.os }}-${{ hashFiles('app/src-tauri/Cargo.lock') }}
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev libxdo-dev libssl-dev patchelf xvfb xdg-utils
+      - run: pip install -r ../requirements-dev.txt
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - run: cargo fmt --check
+        working-directory: app/src-tauri
+      - name: Rust tests
+        run: AUTORECON_PYTHON="$(python -c 'import sys; print(sys.executable)')" cargo test --locked
+        working-directory: app/src-tauri
+      - name: Installation of the engine, with its own Python and every package
+        run: cargo test --locked --test setup -- --ignored --nocapture
+        working-directory: app/src-tauri
+      - run: npx tauri build
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: 1
+
+      - name: The Linux package installs, opens and goes away
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y ./src-tauri/target/release/bundle/deb/*.deb
+          code=0
+          xvfb-run -a timeout 15 autorecon-desktop || code=$?
+          [ "$code" = 124 ] # still open when the time was up
+          sudo apt-get remove -y auto-recon
+          ! command -v autorecon-desktop
+      - name: The Windows installer installs, opens and goes away
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $setup = Get-Item src-tauri/target/release/bundle/nsis/*-setup.exe
+          Start-Process $setup /S -Wait
+          $folder = "$env:LOCALAPPDATA/AutoRecon"
+          $app = Start-Process "$folder/autorecon-desktop.exe" -PassThru
+          Start-Sleep 15
+          if ($app.HasExited) { throw "The app closed with code $($app.ExitCode)" }
+          Stop-Process $app
+          Start-Sleep 2
+          Start-Process "$folder/uninstall.exe" /S -Wait
+          Start-Sleep 5
+          if (Test-Path "$folder/autorecon-desktop.exe") { throw "The app is still there" }
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packages-${{ runner.os }}
+          path: |
+            app/src-tauri/target/release/bundle/nsis/*-setup.exe
+            app/src-tauri/target/release/bundle/deb/*.deb
+            app/src-tauri/target/release/bundle/appimage/*.AppImage
+          if-no-files-found: error
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: [engine, archive, app]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: artifacts
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          mkdir files
+          find artifacts -type f -exec mv {} files/ \;
+          cd files
+          sha256sum -- * > SHA256SUMS
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft \
+            --title "AutoRecon Desktop ${TAG#app-v}" --generate-notes -- *
