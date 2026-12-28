@@ -71,7 +71,7 @@ const maps = [
   { client: "internal-lab", target: "192.168.56.0/24", date: "2026-11-27T09:40:00", hosts: 5 },
 ];
 
-const clients = [...new Set(reports.map((report) => report.client))].map((name) => ({ value: name, label: name }));
+const clients = [...new Set(reports.map((report) => report.client!))].map((name) => ({ value: name, label: name }));
 
 function Mapping() {
   const [client, setClient] = useState(clients[0].value);

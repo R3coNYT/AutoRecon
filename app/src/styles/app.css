@@ -96,14 +96,9 @@ time,
 }
 
 /* Window */
-.window {
-  display: flex;
-  flex-direction: column;
-  height: 100%;
-}
 .shell {
   display: grid;
-  flex: 1;
+  height: 100%;
   grid-template-columns: 208px minmax(0, 1fr);
   min-height: 0;
 }
@@ -123,27 +118,7 @@ time,
   overflow: auto;
   padding: 4px 28px 28px;
 }
-.mockup-bar {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 10px;
-  align-items: center;
-  padding: 5px 16px;
-  background: var(--amber-bg);
-  color: var(--amber);
-  font-size: 0.8125rem;
-}
-.mockup-bar label {
-  margin-left: 14px;
-}
-.mockup-bar .select {
-  width: auto;
-  min-height: 26px;
-  padding: 0 8px;
-  border-color: currentColor;
-  background: var(--bg);
-  color: var(--text);
-}
+
 
 /* Sidebar */
 .sidebar {
@@ -464,6 +439,8 @@ legend {
 }
 .notice > div {
   max-width: 72ch;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
 }
 .notice.warning {
   background: var(--amber-bg);
@@ -1016,7 +993,7 @@ td > .tag:first-child,
 /* First launch */
 .setup {
   display: grid;
-  flex: 1;
+  height: 100%;
   place-items: center;
   padding: 28px;
   background: var(--side);
@@ -1036,30 +1013,6 @@ td > .tag:first-child,
 }
 .setup p {
   color: var(--soft);
-}
-.setup li {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  min-height: 28px;
-  color: var(--muted);
-}
-.setup li.done,
-.setup li.running {
-  color: var(--text);
-}
-.setup li.done svg {
-  color: var(--green);
-}
-.setup li.running svg {
-  color: var(--signal);
-}
-.setup .dot {
-  width: 5px;
-  height: 5px;
-  margin: 0 5px;
-  border-radius: 50%;
-  background: var(--control);
 }
 
 @media (max-width: 1000px) {
@@ -1106,4 +1059,35 @@ td > .tag:first-child,
   .select-menu {
     animation: none;
   }
+}
+
+.loading {
+  height: 100%;
+}
+.live-main:has(> .notice) {
+  grid-template-rows: auto minmax(0, 1.7fr) minmax(120px, 1fr);
+}
+.live-main > .notice {
+  margin: 0 28px 12px;
+}
+
+dialog {
+  max-width: 420px;
+  margin: auto;
+  padding: 22px 24px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--raised);
+  color: var(--text);
+}
+dialog::backdrop {
+  background: oklch(0.1 0.01 15 / 0.6);
+}
+dialog p {
+  margin-top: 8px;
+  color: var(--soft);
+}
+dialog .actions {
+  justify-content: flex-end;
+  margin-top: 20px;
 }

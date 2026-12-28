@@ -1,8 +1,6 @@
 import type { EngineEvent, Risk, ScanRequest } from "./types";
 
-/** Mockup only: replays a plausible scan in place of the real engine. */
-export type Outcome = "completed" | "failed" | "no_hosts";
-
+/** Sample data for the browser: replays a plausible scan in place of the engine. */
 const SPEED = 12;
 
 const STEPS: [name: string, seconds: number, option?: string][] = [
@@ -40,20 +38,8 @@ function hostsFor(target: string): string[] {
   return [target, `www.${target}`, `mail.${target}`, `api.${target}`];
 }
 
-export function buildTimeline(request: ScanRequest, outcome: Outcome): EngineEvent[] {
+function buildTimeline(request: ScanRequest): EngineEvent[] {
   const events: EngineEvent[] = [];
-  if (outcome === "no_hosts") {
-    return [
-      { type: "log", at: 1, level: "info", text: `Host discovery on ${request.target}` },
-      { type: "log", at: 14, level: "warning", text: "No alive hosts detected." },
-      {
-        type: "finished",
-        at: 15,
-        state: "no_hosts",
-        reason: `No host answered on ${request.target}. Check the address and your VPN, then try again.`,
-      },
-    ];
-  }
   let end = 0;
   hostsFor(request.target).forEach((host, index) => {
     let at = 1 + index * 3;
@@ -77,42 +63,32 @@ export function buildTimeline(request: ScanRequest, outcome: Outcome): EngineEve
   events.push({ type: "log", at: end + 1, level: "info", text: "Writing report.json and report.pdf" });
   events.push({ type: "finished", at: end + 6, state: "completed" });
   events.sort((a, b) => ("at" in a ? a.at : 0) - ("at" in b ? b.at : 0));
-  return outcome === "failed" ? events.filter((e) => "at" in e && e.at < 90) : events;
+  return events;
 }
 
-export function simulateScan(
-  request: ScanRequest,
-  outcome: Outcome,
-  callbacks: { onEvent: (event: EngineEvent) => void; onTick: (at: number) => void; onLost: () => void },
-): { stop: () => void; dispose: () => void } {
-  const timeline = buildTimeline(request, outcome);
+/** Returns what stops the scan. */
+export function simulateScan(request: ScanRequest, send: (event: EngineEvent) => void): () => void {
+  const timeline = buildTimeline(request);
   const startedAt = performance.now();
-  let next = 0;
-  let stopping = false;
-  callbacks.onEvent({ type: "started", request, outputDir: `results/${request.client}/${request.target}` });
-
   const now = () => ((performance.now() - startedAt) / 1000) * SPEED;
+  let next = 0;
+  send({ type: "requested", request });
+  send({ type: "started", request, outputDir: `results/${request.client}/${request.target.replace("/", "_")}` });
+
   const timer = setInterval(() => {
-    if (stopping) return;
+    send({ type: "clock", at: now() });
     while (next < timeline.length) {
       const event = timeline[next];
-      if ("at" in event && event.at > now()) break;
-      callbacks.onEvent(event);
+      if ("at" in event && event.at > now()) return;
+      send(event);
       next += 1;
     }
-    if (next < timeline.length) callbacks.onTick(now());
-    else {
-      clearInterval(timer);
-      callbacks.onLost();
-    }
+    clearInterval(timer);
   }, 100);
 
-  return {
-    stop: () => {
-      stopping = true;
-      clearInterval(timer);
-      setTimeout(() => callbacks.onEvent({ type: "finished", at: now(), state: "cancelled" }), 900);
-    },
-    dispose: () => clearInterval(timer),
+  return () => {
+    clearInterval(timer);
+    send({ type: "stopping" });
+    setTimeout(() => send({ type: "finished", at: now(), state: "cancelled" }), 900);
   };
 }

@@ -16,6 +16,33 @@ describe("collectFindings", () => {
     expect(findings.map((f) => f.severity)).toEqual(["high", "medium", "info"]);
   });
 
+  it("reads what older reports and the other checks contain", () => {
+    const findings = collectFindings({
+      cves: [{ id: "CVE-2000-0003", cvss: { score: 9.8 } }],
+      takeover: { vulnerable: "potential", warning: "Verify it", cname: "x.example" },
+      service_checks: { ftp: { warning: "FTP anonymous login allowed" }, ssh: { warning: null }, smb: null },
+      dns_audit: { zone_transfer: { warning: null }, email_security: { spf: { warning: "No SPF" }, dkim: null } },
+      jwt_findings: [{ source: "header", issues: ["Never expires"], severity: "MEDIUM" }],
+      dom_xss: [{ url: "http://a", context: "param:q" }],
+      cloud_buckets: [{ url: "http://b", public: true, severity: "HIGH" }],
+      shodan: { "192.0.2.1": { vulns: ["CVE-2000-0003", "CVE-2000-0004"] } },
+    });
+    expect(findings.map((f) => `${f.severity} ${f.source}`)).toEqual([
+      "critical CVE",
+      "high DOM XSS",
+      "high Exposed service",
+      "high Cloud bucket",
+      "medium Subdomain takeover",
+      "medium JWT",
+      "low Email security",
+      "info Shodan",
+    ]);
+  });
+
+  it("does not report a host that is not open to takeover", () => {
+    expect(collectFindings({ takeover: { vulnerable: false, cname: null } })).toEqual([]);
+  });
+
   it("does not trust an unknown severity", () => {
     expect(collectFindings({ nuclei: [{ info: { name: "x", severity: "weird" } }] })[0].severity).toBe("info");
   });

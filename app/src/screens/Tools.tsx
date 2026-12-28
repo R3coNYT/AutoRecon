@@ -1,24 +1,22 @@
 import { useEffect, useState } from "react";
-import type { EngineState } from "../App";
 import { Header } from "../components/ui";
 import { tools } from "../lib/mock";
+import type { EngineStatus } from "../lib/types";
 
-export function Tools(props: { engine: EngineState; scanning: boolean; onUpdated: () => void }) {
+/** Sample screen, connected to the engine in the next step of the plan. */
+export function Tools(props: { engine: EngineStatus }) {
   const [installed, setInstalled] = useState<string[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
-  const { onUpdated } = props;
 
   useEffect(() => {
     if (!busy) return;
     const timer = setTimeout(() => {
-      if (busy === "engine") onUpdated();
-      else setInstalled((list) => [...list, busy]);
+      setInstalled((list) => [...list, busy]);
       setBusy(null);
     }, 1600);
     return () => clearTimeout(timer);
-  }, [busy, onUpdated]);
+  }, [busy]);
 
-  const outdated = props.engine === "outdated";
   return (
     <div className="page">
       <Header title="Tools" actions={<button className="button">Check again</button>} />
@@ -26,27 +24,13 @@ export function Tools(props: { engine: EngineState; scanning: boolean; onUpdated
         <section className="engine">
           <div>
             <h2>
-              AutoRecon engine {outdated ? "1.3.0" : "1.4.0"}
-              <span className={`tag ${outdated ? "risk-medium" : "risk-low"}`}>
-                {outdated ? "Update available" : "Up to date"}
-              </span>
+              AutoRecon engine {props.engine.version}
+              <span className="tag risk-low">Up to date</span>
             </h2>
             <p>
-              Used by the CLI and this app. One copy, in <code>C:\Tools\AutoRecon</code>
+              Used by the CLI and this app. One copy, in <code>{props.engine.path}</code>
             </p>
-            {outdated && (
-              <p>
-                {props.scanning
-                  ? "The update is possible once the running scan ends."
-                  : "Version 1.4.0 replaces it for both. Your results, settings and plugins are kept."}
-              </p>
-            )}
           </div>
-          {outdated && (
-            <button className="button primary" disabled={props.scanning || !!busy} onClick={() => setBusy("engine")}>
-              {busy === "engine" ? "Updating…" : "Update engine"}
-            </button>
-          )}
         </section>
         <table className="data">
           <thead>

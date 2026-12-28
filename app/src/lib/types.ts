@@ -11,12 +11,17 @@ export interface ScanRequest {
   options: Record<string, boolean>;
 }
 
-/** Messages sent by the engine, one JSON object per line. `at` is seconds since the scan started. */
+/** Events of the engine, plus those the shell adds (see scan.rs). `at` is seconds since the scan started. */
 export type EngineEvent =
+  | { type: "requested"; request: ScanRequest }
+  | { type: "clock"; at: number }
+  | { type: "stopping" }
+  | { type: "lost"; detail: string }
   | { type: "started"; request: ScanRequest; outputDir: string }
-  | { type: "step"; at: number; host: string; name: string; state: "running" | "done" | "failed" }
+  | { type: "step"; at: number; host: string; name: string; state: "running" | "done" | "failed"; reason?: string }
   | { type: "log"; at: number; level: LogLevel; text: string }
-  | { type: "host_done"; at: number; host: string; ports: number; cves: number; risk: Risk }
+  | { type: "host_done"; at: number; host: string; ports: number; cves: number; risk: Risk | null }
+  | { type: "host_failed"; at: number; host: string; reason: string }
   | {
       type: "finished";
       at: number;
@@ -45,7 +50,16 @@ export interface HostReport {
   risk?: Risk | null;
   cms?: string[] | null;
   waf?: string[] | null;
-  cves?: { id: string; cvss_score?: number | null; severity?: string; summary?: string; confirmed?: boolean }[] | null;
+  cves?:
+    | {
+        id: string;
+        cvss_score?: number | null;
+        /** Older reports */
+        cvss?: { score?: number | null } | null;
+        summary?: string;
+        confirmed?: boolean;
+      }[]
+    | null;
   nuclei?: { info?: { name?: string; severity?: string }; "matched-at"?: string }[] | null;
   xss_findings?: { url: string; parameter?: string; evidence?: string }[] | null;
   sqli_findings?: { url: string; parameter?: string; evidence?: string }[] | null;
@@ -59,14 +73,46 @@ export interface HostReport {
     present?: string[];
   } | null;
   cookies?: { name: string; missing_flags?: string[]; severity?: string }[] | null;
+  dom_xss?: { url: string; context?: string }[] | null;
+  jwt_findings?: { source?: string; issues?: string[]; severity?: string }[] | null;
+  takeover?: { vulnerable?: boolean | "potential"; warning?: string; cname?: string | null } | null;
+  service_checks?: Record<string, { warning?: string | null; note?: string } | null> | null;
+  cloud_buckets?: { url: string; public?: boolean; severity?: string }[] | null;
+  dns_audit?: {
+    zone_transfer?: { warning?: string | null } | null;
+    email_security?: Record<string, { warning?: string | null } | null> | null;
+    wildcard?: { warning?: string | null } | null;
+  } | null;
+  shodan?: Record<string, { vulns?: string[] | null }> | null;
   tls?: { protocol?: string; not_after?: string; cert_expired?: boolean | null; error?: string } | null;
 }
 
 export interface Report {
-  client: string;
+  /** Folder of the scan inside results/ */
+  id: string;
+  /** Null for a scan made by the CLI without a client folder */
+  client: string | null;
   target: string;
-  generatedAt: string;
+  /** ISO date, or milliseconds when only the folder date is known */
+  generatedAt: string | number | null;
   partial?: boolean;
+  /** Driven by ChatGPT: its report is a file, there are no hosts */
+  ai?: boolean;
+  /** Why report.json could not be read */
+  error?: string | null;
   hosts: Record<string, HostReport>;
-  files: { name: string; size: string; kind: "pdf" | "json" | "text" | "image" | "archive" }[];
+  files: { name: string; size: number }[];
+}
+
+export interface Listing {
+  clients: string[];
+  reports: Report[];
+}
+
+export interface EngineStatus {
+  state: "current" | "outdated" | "newer" | "incomplete" | "missing";
+  version: string | null;
+  required: string;
+  path: string;
+  canScan: boolean;
 }

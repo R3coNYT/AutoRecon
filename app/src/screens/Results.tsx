@@ -1,6 +1,6 @@
 import { Search } from "lucide-react";
 import { useState } from "react";
-import { Header, RiskTag } from "../components/ui";
+import { Header, Notice, RiskTag } from "../components/ui";
 import { collectFindings } from "../lib/findings";
 import { date } from "../lib/format";
 import type { Report, Risk } from "../lib/types";
@@ -19,11 +19,20 @@ function summary(report: Report) {
   };
 }
 
-export function Results(props: { reports: Report[]; onOpen: (target: string) => void; onNew: () => void }) {
+const time = (report: Report) => new Date(report.generatedAt ?? 0).getTime() || 0;
+
+export function Results(props: {
+  reports: Report[];
+  failure: string | null;
+  onOpen: (id: string) => void;
+  onNew: () => void;
+}) {
   const [query, setQuery] = useState("");
-  const matches = props.reports.filter((report) =>
-    `${report.client} ${report.target}`.toLowerCase().includes(query.trim().toLowerCase()),
-  );
+  const matches = props.reports
+    .filter((report) =>
+      `${report.client ?? ""} ${report.target}`.toLowerCase().includes(query.trim().toLowerCase()),
+    )
+    .sort((a, b) => time(b) - time(a));
   const clients = [...new Set(matches.map((report) => report.client))];
 
   return (
@@ -43,6 +52,7 @@ export function Results(props: { reports: Report[]; onOpen: (target: string) => 
           </label>
         }
       />
+      {props.failure && <Notice kind="error">{props.failure}</Notice>}
       <div className="scroll">
         {clients.length === 0 ? (
           <div className="empty">
@@ -66,10 +76,10 @@ export function Results(props: { reports: Report[]; onOpen: (target: string) => 
               </tr>
             </thead>
             {clients.map((client) => (
-              <tbody key={client}>
+              <tbody key={client ?? ""}>
                 <tr className="group">
                   <th colSpan={6} scope="rowgroup">
-                    {client}
+                    {client ?? "No client"}
                   </th>
                 </tr>
                 {matches
@@ -77,10 +87,12 @@ export function Results(props: { reports: Report[]; onOpen: (target: string) => 
                   .map((report) => {
                     const info = summary(report);
                     return (
-                      <tr key={report.target} className="clickable" onClick={() => props.onOpen(report.target)}>
+                      <tr key={report.id} className="clickable" onClick={() => props.onOpen(report.id)}>
                         <td>
                           <button className="row-link mono">{report.target}</button>
                           {report.partial && <span className="tag">Partial</span>}
+                          {report.ai && <span className="tag">AI scan</span>}
+                          {report.error && <span className="tag risk-high">Unreadable</span>}
                         </td>
                         <td>{info.risk && <RiskTag {...info.risk} />}</td>
                         <td className="num">{info.hosts}</td>

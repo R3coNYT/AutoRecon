@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { engineLost, idleScan, scanReducer, type ScanState } from "./scanState";
+import { idleScan, scanReducer, type ScanState } from "./scanState";
 import type { EngineEvent, ScanRequest } from "./types";
 
 const request: ScanRequest = {
@@ -9,7 +9,9 @@ const request: ScanRequest = {
   nmapArgs: "",
   options: {},
 };
+const requested: EngineEvent = { type: "requested", request };
 const started: EngineEvent = { type: "started", request, outputDir: "/tmp/x" };
+const lost: EngineEvent = { type: "lost", detail: "ImportError: x" };
 const step = (name: string, state: "running" | "done" | "failed", at: number): EngineEvent => ({
   type: "step",
   host: "a",
@@ -17,7 +19,7 @@ const step = (name: string, state: "running" | "done" | "failed", at: number): E
   state,
   at,
 });
-const play = (...events: EngineEvent[]): ScanState => events.reduce(scanReducer, idleScan);
+const play = (...events: EngineEvent[]): ScanState => [requested, ...events].reduce(scanReducer, idleScan);
 
 describe("scanReducer", () => {
   it("tracks when each step starts and ends", () => {
@@ -58,25 +60,45 @@ describe("scanReducer", () => {
   });
 
   it("starts clean after a previous scan", () => {
-    const state = play(started, step("Nmap", "running", 2), started);
+    const state = play(started, step("Nmap", "running", 2), requested, started);
     expect(state.hosts).toEqual([]);
   });
 });
 
-describe("engineLost", () => {
+it("keeps a stop asked while the engine was starting", () => {
+  expect(play({ type: "stopping" }, started).status).toBe("stopping");
+});
+
+it("keeps why a host or a step failed", () => {
+  const failed: EngineEvent = { type: "step", host: "a", name: "Nuclei", state: "failed", at: 3, reason: "timeout" };
+  const state = play(started, step("Nuclei", "running", 1), failed, {
+    type: "host_failed",
+    host: "a",
+    at: 4,
+    reason: "boom",
+  });
+  expect(state.hosts[0]).toMatchObject({ error: "boom", result: null });
+  expect(state.hosts[0].steps[0].reason).toBe("timeout");
+});
+
+it("never goes back in time", () => {
+  expect(play(started, { type: "clock", at: 9 }, step("Nmap", "running", 2)).elapsed).toBe(9);
+});
+
+describe("when the engine is lost", () => {
   it("is a visible failure when the engine dies", () => {
-    const state = engineLost(play(started, step("Nmap", "running", 2)));
+    const state = play(started, step("Nmap", "running", 2), lost);
     expect(state.status).toBe("failed");
-    expect(state.reason).toBeTruthy();
+    expect(state.reason).toContain("ImportError: x");
     expect(state.hosts[0].steps[0].state).toBe("stopped");
   });
 
   it("is a cancellation when a stop was requested", () => {
-    expect(engineLost({ ...play(started), status: "stopping" }).status).toBe("cancelled");
+    expect(play(started, { type: "stopping" }, lost).status).toBe("cancelled");
   });
 
   it("does not touch a finished scan", () => {
     const done = play(started, { type: "finished", at: 1, state: "completed" });
-    expect(engineLost(done)).toBe(done);
+    expect(scanReducer(done, lost)).toBe(done);
   });
 });

@@ -63,6 +63,16 @@ def prepare():
     if scenario == "no-nmap":
         orchestrator.nmap_service_scan = lambda *a, **k: ("[nmap_error] nmap was not found", "")
 
+    if scenario == "crash-with-tool":
+        def masscan(target):
+            if target != "www.example.com":
+                time.sleep(60)
+            tools = [subprocess.Popen(SLEEP).pid for _ in range(2)]
+            (results / f"pids-{target}").write_text(" ".join(map(str, tools)))
+            os.write(2, b"simulated crash\n")
+            os._exit(3)
+        orchestrator.run_masscan = masscan
+
     if scenario == "crash":
         orchestrator.run_masscan = lambda target: os._exit(3)
 

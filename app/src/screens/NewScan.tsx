@@ -1,50 +1,77 @@
 import { useState, type FormEvent } from "react";
 import { NmapModePicker } from "../components/NmapModePicker";
 import { Select } from "../components/Select";
-import { Field, Header } from "../components/ui";
+import { Field, Header, Notice } from "../components/ui";
+import { message } from "../lib/backend";
 import { date } from "../lib/format";
-import { reports, tools } from "../lib/mock";
 import { CHECKS, defaultOptions } from "../lib/options";
-import type { NmapMode, ScanRequest } from "../lib/types";
+import type { EngineStatus, Listing, NmapMode, ScanRequest } from "../lib/types";
 import { validateNmapArgs, validateTarget } from "../lib/validate";
+import { engineProblem } from "./Engine";
 
 const NEW_CLIENT = "__new__";
-const clients = [...new Set(reports.map((report) => report.client))];
-const isMissing = (name?: string) => !!name && tools.some((tool) => tool.name === name && !tool.version);
 
 export function NewScan(props: {
   draft: Partial<ScanRequest>;
   busy: boolean;
-  onStart: (request: ScanRequest) => void;
+  engine: EngineStatus;
+  listing: Listing;
+  /** Rejects when the scan could not start. */
+  onStart: (request: ScanRequest) => Promise<void>;
   onOpenTools: () => void;
   onOpenScan: () => void;
 }) {
-  const [client, setClient] = useState(props.draft.client ?? clients[0] ?? NEW_CLIENT);
-  const [newClient, setNewClient] = useState("");
+  const { clients, reports } = props.listing;
+  // The engine may have renamed the client to a valid folder name
+  const drafted = props.draft.client;
+  const [client, setClient] = useState(
+    drafted === undefined ? (clients[0] ?? NEW_CLIENT) : clients.includes(drafted) ? drafted : NEW_CLIENT,
+  );
+  const [newClient, setNewClient] = useState(drafted ?? "");
   const [target, setTarget] = useState(props.draft.target ?? "");
   const [mode, setMode] = useState<NmapMode>(props.draft.nmapMode ?? "auto");
   const [args, setArgs] = useState(props.draft.nmapArgs ?? "");
   const [options, setOptions] = useState(props.draft.options ?? defaultOptions());
   const [submitted, setSubmitted] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
 
   const clientName = client === NEW_CLIENT ? newClient.trim() : client;
   const clientError = clientName ? null : "Name the client. Results are grouped under it.";
   const targetError = validateTarget(target);
   const previous = reports.find((item) => item.client === clientName && item.target === target.trim());
-  const skipped = CHECKS.flatMap((group) => group.options).filter(
-    (option) => options[option.key] && isMissing(option.tool),
-  );
+  const problem = engineProblem(props.engine);
 
-  const submit = (event: FormEvent) => {
+  const submit = async (event: FormEvent) => {
     event.preventDefault();
     setSubmitted(true);
     if (clientError || targetError || (mode === "custom" && validateNmapArgs(args))) return;
-    props.onStart({ client: clientName, target: target.trim(), nmapMode: mode, nmapArgs: args.trim(), options });
+    setStarting(true);
+    setFailure(null);
+    try {
+      await props.onStart({ client: clientName, target: target.trim(), nmapMode: mode, nmapArgs: args.trim(), options });
+    } catch (error) {
+      setFailure(message(error));
+      setStarting(false);
+    }
   };
 
   return (
     <form className="page" onSubmit={submit} noValidate>
       <Header title="New scan" detail="Only scan systems you are authorized to test." />
+      {problem && (
+        <Notice
+          kind="warning"
+          action={
+            <button type="button" className="button" onClick={props.onOpenTools}>
+              Show engine
+            </button>
+          }
+        >
+          {problem}
+        </Notice>
+      )}
+      {failure && <Notice kind="error">{failure}</Notice>}
       <div className="scroll">
         <div className="scan-form">
           <section className="form-main">
@@ -104,7 +131,6 @@ export function NewScan(props: {
                       onChange={(e) => setOptions({ ...options, [option.key]: e.target.checked })}
                     />
                     <span>{option.label}</span>
-                    {isMissing(option.tool) && <small>needs {option.tool}</small>}
                   </label>
                 ))}
               </fieldset>
@@ -115,13 +141,6 @@ export function NewScan(props: {
       <footer className="action-bar">
         {props.busy ? (
           <p>A scan is already running. Wait for it to end or stop it first.</p>
-        ) : skipped.length > 0 ? (
-          <p>
-            {skipped.length === 1 ? "1 check" : `${skipped.length} checks`} will be skipped: tools missing.{" "}
-            <button type="button" className="link" onClick={props.onOpenTools}>
-              Install them
-            </button>
-          </p>
         ) : (
           <p />
         )}
@@ -138,7 +157,9 @@ export function NewScan(props: {
             Show running scan
           </button>
         ) : (
-          <button className="button primary">Start scan</button>
+          <button className="button primary" disabled={!!problem || starting}>
+            {starting ? "Starting…" : "Start scan"}
+          </button>
         )}
       </footer>
     </form>

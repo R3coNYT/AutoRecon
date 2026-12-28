@@ -1,18 +1,19 @@
 import type { Report } from "./types";
 
-/** Mockup only: invented reports on reserved domains and addresses. */
+/** Sample data for the browser (npm run dev): invented reports on reserved domains and addresses. */
 const files: Report["files"] = [
-  { name: "report.pdf", size: "1.8 MB", kind: "pdf" },
-  { name: "report.json", size: "412 KB", kind: "json" },
-  { name: "nmap/nmap_acme.example.txt", size: "6 KB", kind: "text" },
-  { name: "nmap/nmap_acme.example.xml", size: "19 KB", kind: "text" },
-  { name: "screenshots/acme.example-443.png", size: "240 KB", kind: "image" },
-  { name: "logs/recon.log", size: "88 KB", kind: "text" },
-  { name: "backup/acme.example_20261102-091233.zip", size: "2.1 MB", kind: "archive" },
+  { name: "report.pdf", size: 1887436 },
+  { name: "report.json", size: 421888 },
+  { name: "nmap/nmap_acme.example.txt", size: 6144 },
+  { name: "nmap/nmap_acme.example.xml", size: 19456 },
+  { name: "screenshots/acme.example-443.png", size: 245760 },
+  { name: "logs/recon.log", size: 90112 },
+  { name: "backup/acme.example_20261102-091233.zip", size: 2202009 },
 ];
 
 export const reports: Report[] = [
   {
+    id: "acme/acme.example",
     client: "acme",
     target: "acme.example",
     generatedAt: "2026-12-21T16:42:00",
@@ -83,6 +84,7 @@ export const reports: Report[] = [
     },
   },
   {
+    id: "acme/203.0.113.0_24",
     client: "acme",
     target: "203.0.113.0/24",
     generatedAt: "2026-12-18T10:05:00",
@@ -96,6 +98,7 @@ export const reports: Report[] = [
     },
   },
   {
+    id: "globex/globex.example",
     client: "globex",
     target: "globex.example",
     generatedAt: "2026-12-02T14:20:00",
@@ -110,6 +113,7 @@ export const reports: Report[] = [
     },
   },
   {
+    id: "internal-lab/192.168.56.20",
     client: "internal-lab",
     target: "192.168.56.20",
     generatedAt: "2026-11-27T09:12:00",

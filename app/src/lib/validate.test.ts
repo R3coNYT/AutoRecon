@@ -2,11 +2,11 @@ import { describe, expect, it } from "vitest";
 import { validateNmapArgs, validateTarget } from "./validate";
 
 describe("validateTarget", () => {
-  it.each(["10.0.0.12", "acme.example", "192.168.1.0/24", "a-b.acme.example", " acme.example ", "2001:db8::1"])(
+  it.each(["10.0.0.12", "acme.example", "192.168.1.0/24", "a-b.acme.example", " acme.example ", "2001:db8::1", "localhost", "SRV-01", "10box"])(
     "accepts %s",
     (value) => expect(validateTarget(value)).toBeNull(),
   );
-  it.each(["", "300.1.1.1", "10.0.0.0/33", "https://acme.example/x", "acme example", "-oX", "1.2.3", "localhost/24"])(
+  it.each(["", "300.1.1.1", "10.0.0.0/33", "https://acme.example/x", "acme example", "-oX", "1.2.3", "42", "acme..example", "localhost/24"])(
     "rejects %s",
     (value) => expect(validateTarget(value)).toBeTruthy(),
   );

@@ -1,8 +1,8 @@
 import { Activity, FolderSearch, Moon, Puzzle, Radar, Settings, Sun, Wrench } from "lucide-react";
-import type { EngineState, Theme } from "../App";
+import type { Theme } from "../App";
 import { duration } from "../lib/format";
-import { tools } from "../lib/mock";
 import { isActive, type ScanState } from "../lib/scanState";
+import type { EngineStatus } from "../lib/types";
 
 export type Screen = "new" | "scan" | "results" | "plugins" | "settings" | "tools";
 
@@ -27,13 +27,11 @@ export function Sidebar(props: {
   screen: Screen;
   onNavigate: (screen: Screen) => void;
   scan: ScanState;
-  engine: EngineState;
+  engine: EngineStatus;
   theme: Theme;
   onTheme: () => void;
 }) {
   const { scan } = props;
-  const missing = tools.filter((tool) => !tool.version).length;
-  const attention = missing + (props.engine === "outdated" ? 1 : 0);
   return (
     <nav className="sidebar" aria-label="Main">
       <div className="brand">
@@ -51,9 +49,9 @@ export function Sidebar(props: {
             >
               <Icon size={17} aria-hidden="true" />
               <span>{label}</span>
-              {id === "tools" && attention > 0 && (
-                <b className="count" aria-label={`${attention} need attention`}>
-                  {attention}
+              {id === "tools" && !props.engine.canScan && (
+                <b className="count" aria-label="Needs attention">
+                  1
                 </b>
               )}
             </button>

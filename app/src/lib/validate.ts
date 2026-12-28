@@ -1,5 +1,6 @@
 const IPV4 = /^(\d{1,3})(\.\d{1,3}){3}$/;
-const HOSTNAME = /^(?=.{1,253}$)([a-z0-9_]([a-z0-9-_]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$/i;
+// Same rule as the engine, except that digits and dots alone are a mistyped address
+const HOSTNAME = /^(?=.{1,253}$)(?![\d.]+$)[a-z0-9_][a-z0-9_-]{0,62}(\.[a-z0-9_][a-z0-9_-]{0,62})*$/i;
 
 const isIpv4 = (value: string) =>
   IPV4.test(value) && value.split(".").every((part) => Number(part) <= 255);

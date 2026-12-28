@@ -16,3 +16,8 @@ results/
 # Desktop app
 app/node_modules/
 app/dist/
+app/src-tauri/target/
+app/src-tauri/gen/
+
+# Development engine environment
+autorecon_env/

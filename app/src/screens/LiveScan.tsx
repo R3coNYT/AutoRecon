@@ -38,7 +38,10 @@ function Waterfall({ host, elapsed }: { host: Host; elapsed: number }) {
   const span = Math.max(60, elapsed * 1.04);
   const end = useRef<HTMLLIElement>(null);
   const count = host.steps.length;
-  useEffect(() => end.current?.scrollIntoView?.({ block: "nearest" }), [count]);
+  useEffect(() => {
+    // Returns a promise in recent browsers, which must not become the cleanup of this effect
+    void end.current?.scrollIntoView?.({ block: "nearest" });
+  }, [count]);
 
   return (
     <div className="waterfall">
@@ -57,11 +60,14 @@ function Waterfall({ host, elapsed }: { host: Host; elapsed: number }) {
         {host.steps.map((step, index) => {
           const until = step.end ?? elapsed;
           return (
-            <li key={`${step.name}-${index}`} className={step.state} ref={index === count - 1 ? end : undefined}>
+            <li key={`${step.name}-${index}`} className={step.state} title={step.reason} ref={index === count - 1 ? end : undefined}>
               <span className="step-name">
                 {STEP_ICON[step.state]}
                 <span>{step.name}</span>
-                <span className="sr-only">{STEP_LABEL[step.state]}</span>
+                <span className="sr-only">
+                  {STEP_LABEL[step.state]}
+                  {step.reason && `: ${step.reason}`}
+                </span>
               </span>
               <span className="track">
                 <i
@@ -162,12 +168,14 @@ export function LiveScan(props: { scan: ScanState; onStop: () => void; onReport:
                   <span className="mono truncate">{item.name}</span>
                   {item.result ? (
                     <span className="host-meta">
-                      <RiskTag {...item.result.risk} />
+                      {item.result.risk && <RiskTag {...item.result.risk} />}
                       {plural(item.result.ports, "port")}
                     </span>
                   ) : (
                     <span className="host-meta truncate">
-                      {item.steps.findLast((step) => step.state === "running")?.name ?? "Not finished"}
+                      {item.error
+                        ? "Failed"
+                        : (item.steps.findLast((step) => step.state === "running")?.name ?? "Not finished")}
                     </span>
                   )}
                 </button>
@@ -176,10 +184,11 @@ export function LiveScan(props: { scan: ScanState; onStop: () => void; onReport:
           </ul>
         )}
         <div className="live-main">
+          {host?.error && <Notice kind="error">{host.error}</Notice>}
           {host ? (
             <Waterfall host={host} elapsed={scan.elapsed} />
           ) : (
-            <p className="empty">{active ? "Looking for hosts…" : "No step was run."}</p>
+            <p className="empty">{!active ? "No step was run." : scan.outputDir ? "Looking for hosts…" : "Starting the engine…"}</p>
           )}
           <section className="logs" aria-label="Log">
             <div className="logs-bar">

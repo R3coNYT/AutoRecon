@@ -1,8 +1,9 @@
 import { Archive, Braces, ChevronLeft, FileText, Image } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Header, Notice, RiskTag, SeverityTag, Tabs } from "../components/ui";
+import { message, useBackend } from "../lib/backend";
 import { collectFindings } from "../lib/findings";
-import { date, plural } from "../lib/format";
+import { date, fileSize, plural } from "../lib/format";
 import type { HostReport, Report } from "../lib/types";
 
 type Tab = "overview" | "vulnerabilities" | "web" | "files";
@@ -123,8 +124,8 @@ function Web({ host }: { host: HostReport }) {
               </tr>
             </thead>
             <tbody>
-              {pages.map((page) => (
-                <tr key={page.url}>
+              {pages.map((page, index) => (
+                <tr key={index}>
                   <td className="num">{page.status_code}</td>
                   <td className="mono wrap">{page.url}</td>
                   <td>{page.title}</td>
@@ -155,8 +156,8 @@ function Web({ host }: { host: HostReport }) {
           <h2>Cookies</h2>
           <table className="data">
             <tbody>
-              {cookies.map((cookie) => (
-                <tr key={cookie.name}>
+              {cookies.map((cookie, index) => (
+                <tr key={index}>
                   <td className="mono">{cookie.name}</td>
                   <td>Missing {(cookie.missing_flags ?? []).join(", ") || "nothing"}</td>
                 </tr>
@@ -169,22 +170,27 @@ function Web({ host }: { host: HostReport }) {
   );
 }
 
-const FILE_ICON = { pdf: FileText, text: FileText, json: Braces, image: Image, archive: Archive };
+function fileIcon(name: string) {
+  if (/\.(png|jpe?g|gif|webp)$/i.test(name)) return Image;
+  if (/\.json$/i.test(name)) return Braces;
+  return /\.zip$/i.test(name) ? Archive : FileText;
+}
 
-function Files({ files }: { files: Report["files"] }) {
+function Files({ files, onOpen }: { files: Report["files"]; onOpen: (name: string) => void }) {
+  if (files.length === 0) return <p className="empty">This scan has no file.</p>;
   return (
     <table className="data">
       <tbody>
         {files.map((file) => {
-          const Icon = FILE_ICON[file.kind];
+          const Icon = fileIcon(file.name);
           return (
-            <tr key={file.name} className="clickable">
+            <tr key={file.name} className="clickable" onClick={() => onOpen(file.name)}>
               <td>
                 <button className="row-link mono">
                   <Icon size={15} aria-hidden="true" /> {file.name}
                 </button>
               </td>
-              <td className="num">{file.size}</td>
+              <td className="num">{fileSize(file.size)}</td>
             </tr>
           );
         })}
@@ -193,25 +199,66 @@ function Files({ files }: { files: Report["files"] }) {
   );
 }
 
+/** Reads a report, then shows it. */
+export function ReportScreen(props: { id: string; onBack: () => void; onAgain: (report: Report) => void }) {
+  const backend = useBackend();
+  const { id } = props;
+  const [report, setReport] = useState<Report | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+
+  useEffect(() => {
+    let current = true;
+    backend.readReport(id).then(
+      (result) => current && setReport(result),
+      (error) => current && setFailure(message(error)),
+    );
+    return () => {
+      current = false;
+    };
+  }, [backend, id]);
+
+  if (report) return <ReportView report={report} onBack={props.onBack} onAgain={() => props.onAgain(report)} />;
+  return (
+    <div className="page">
+      <Header above={<BackButton onClick={props.onBack} />} title={<span className="mono">{id}</span>} />
+      {failure ? <Notice kind="error">{failure}</Notice> : <p className="empty">Reading the report…</p>}
+    </div>
+  );
+}
+
+const BackButton = ({ onClick }: { onClick: () => void }) => (
+  <button className="link back" onClick={onClick}>
+    <ChevronLeft size={15} aria-hidden="true" /> Results
+  </button>
+);
+
+const score = (report: Report, name: string) => report.hosts[name]?.risk?.score ?? 0;
+
 export function ReportView(props: { report: Report; onBack: () => void; onAgain: () => void }) {
   const { report } = props;
+  const backend = useBackend();
+  const [failure, setFailure] = useState<string | null>(null);
+  const open = (file?: string) => {
+    setFailure(null);
+    backend.openItem(report.id, file).catch((error) => setFailure(message(error)));
+  };
+  const pdf = report.files.find((file) => /^[^/]+\.pdf$/i.test(file.name));
   const names = Object.keys(report.hosts);
-  const [selected, setSelected] = useState(names[0]);
-  const [tab, setTab] = useState<Tab>("overview");
+  // Start with what matters most
+  const [selected, setSelected] = useState(() =>
+    names.reduce((worst, name) => (score(report, name) > score(report, worst) ? name : worst), names[0]),
+  );
+  const [tab, setTab] = useState<Tab>(names.length > 0 ? "overview" : "files");
   const host: HostReport = report.hosts[selected] ?? {};
 
   return (
     <div className="page">
       <Header
-        above={
-          <button className="link back" onClick={props.onBack}>
-            <ChevronLeft size={15} aria-hidden="true" /> Results
-          </button>
-        }
+        above={<BackButton onClick={props.onBack} />}
         title={<span className="mono">{report.target}</span>}
         detail={
           <>
-            <span>{report.client}</span>
+            {report.client && <span>{report.client}</span>}
             <span>{date(report.generatedAt)}</span>
             <span>{plural(names.length, "host")}</span>
           </>
@@ -221,13 +268,18 @@ export function ReportView(props: { report: Report; onBack: () => void; onAgain:
             <button className="button" onClick={props.onAgain}>
               Scan again
             </button>
-            <button className="button">Open folder</button>
-            <button className="button primary" disabled={!report.files.some((file) => file.kind === "pdf")}>
+            <button className="button" onClick={() => open()}>
+              Open folder
+            </button>
+            <button className="button primary" disabled={!pdf} onClick={() => open(pdf?.name)}>
               Open PDF
             </button>
           </>
         }
       />
+      {failure && <Notice kind="error">{failure}</Notice>}
+      {report.error && <Notice kind="error">{report.error} The other files of the scan are listed below.</Notice>}
+      {report.ai && <Notice kind="info">ChatGPT drove this scan. Its report is in the files, under ai_scan/.</Notice>}
       {report.partial && (
         <Notice kind="warning">This scan was stopped before the end. Only finished hosts are listed.</Notice>
       )}
@@ -262,7 +314,7 @@ export function ReportView(props: { report: Report; onBack: () => void; onAgain:
           {tab === "overview" && <Overview host={host} />}
           {tab === "vulnerabilities" && <Vulnerabilities host={host} />}
           {tab === "web" && <Web host={host} />}
-          {tab === "files" && <Files files={report.files} />}
+          {tab === "files" && <Files files={report.files} onOpen={open} />}
         </div>
       </div>
     </div>
