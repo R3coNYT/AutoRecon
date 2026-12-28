@@ -292,6 +292,13 @@ update_nuclei_templates() {
     fi
 }
 
+# True when version $1 is newer than version $2
+is_newer() {
+    [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -n 1)" = "$1" ]
+}
+
+# Installs the engine, or updates it in place. The desktop app uses the same one, and may have installed it.
+# Results, .env, personalize_pdf, bin and added plugins are never touched.
 clone_or_update_repo() {
     log "Installing AutoRecon files"
 
@@ -302,12 +309,48 @@ clone_or_update_repo() {
         mkdir -p "$INSTALL_DIR"
     fi
 
-    if [ -d "$INSTALL_DIR/.git" ]; then
-        ok "Repository already present, updating"
-        git -C "$INSTALL_DIR" pull
-    else
+    local cloned="no"
+    if [ -d "$INSTALL_DIR/.git" ]; then cloned="yes"; fi
+
+    if [ "$cloned" = "no" ] && [ ! -f "$INSTALL_DIR/core/orchestrator.py" ]; then
         retry 3 git clone "$REPO_URL" "$INSTALL_DIR"
+        return
     fi
+
+    local engine_python="$INSTALL_DIR/autorecon_env/bin/python3"
+    if [ -f "$INSTALL_DIR/core/install.py" ] && [ -x "$engine_python" ]; then
+        (cd "$INSTALL_DIR" && "$engine_python" -m core.install idle) || exit 1
+    fi
+
+    if [ "$cloned" = "no" ]; then
+        git -C "$INSTALL_DIR" init -q
+        git -C "$INSTALL_DIR" symbolic-ref HEAD refs/heads/main
+        git -C "$INSTALL_DIR" remote add origin "$REPO_URL"
+    fi
+    retry 3 git -C "$INSTALL_DIR" fetch -q origin main
+
+    local local_version="0.0.0" remote_version
+    if [ -f "$INSTALL_DIR/core/VERSION" ]; then
+        local_version="$(tr -d '[:space:]' < "$INSTALL_DIR/core/VERSION")"
+    fi
+    remote_version="$(git -C "$INSTALL_DIR" show origin/main:core/VERSION 2>/dev/null | tr -d '[:space:]' || true)"
+    remote_version="${remote_version:-0.0.0}"
+    if is_newer "$local_version" "$remote_version" ||
+       { [ "$cloned" = "no" ] && [ "$local_version" = "$remote_version" ]; }; then
+        ok "AutoRecon engine $local_version already installed"
+        return
+    fi
+
+    log "Updating AutoRecon"
+    local path
+    for path in AutoRecon.py main.py requirements.txt requirements-optional.txt README.md AutoRecon.sh \
+                install.ps1 update.ps1 update.sh .env.example core wordlists plugins/mapping plugins/ping; do
+        if [ -n "$(git -C "$INSTALL_DIR" ls-tree origin/main -- "$path")" ]; then
+            git -C "$INSTALL_DIR" checkout -q origin/main -- "$path"
+        fi
+    done
+    git -C "$INSTALL_DIR" update-ref HEAD origin/main
+    ok "AutoRecon updated"
 }
 
 install_sublist3r() {
@@ -333,17 +376,14 @@ create_venv() {
 
     cd "$INSTALL_DIR"
 
-    if [ ! -d "$INSTALL_DIR/autorecon_env" ]; then
-        python3 -m venv autorecon_env
-    else
-        ok "Virtual environment already exists"
-    fi
+    # Does nothing when the environment is already complete
+    retry 3 python3 -m core.install env --program cli
 
     # shellcheck disable=SC1091
     source "$INSTALL_DIR/autorecon_env/bin/activate"
 
-    retry 3 pip install --upgrade pip
-    retry 3 pip install -r requirements.txt
+    pip install -r requirements-optional.txt ||
+        warn "Optional Python packages not installed. AutoRecon works without them."
 
     # Install Playwright browser (required for DOM XSS scanning)
     if python3 -c "import playwright" &>/dev/null 2>&1; then
