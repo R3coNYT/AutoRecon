@@ -115,8 +115,11 @@ def _analyze_subdomain(sub: str, timeout: int, crawl_depth: int, max_pages: int,
         res["theharvester"] = {}
         if do_theharvester and not is_ip(sub):
             log.info("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
-            with step_timer(f"theHarvester OSINT ({sub})", host=sub, step="theHarvester"):
+            with step_timer(f"theHarvester OSINT ({sub})", host=sub, step="theHarvester") as harvest_step:
                 res["theharvester"] = run_theharvester(sub)
+                error = res["theharvester"].get("error")
+                if error and error != "theHarvester not installed":
+                    harvest_step.fail(error)
             h = res["theharvester"]
             if h.get("emails"):
                 log.info("theHarvester emails on %s: %s", sub, h["emails"][:5])
