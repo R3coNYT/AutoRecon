@@ -3,10 +3,8 @@ import sys
 import shutil
 import re
 import subprocess
-import zipfile
 import questionary
 import logging
-from datetime import datetime
 from pathlib import Path
 from rich.console import Console
 from rich.progress import Progress, SpinnerColumn, TextColumn
@@ -15,6 +13,8 @@ from core.banner import print_banner
 from core.plugin_loader import load_plugins
 from core.result_browser import browse_results
 from core.client_folder_select import select_or_create_client_folder
+from core.engine import EngineBusy, scan_lock
+from core.scan_prep import prepare_output_dir
 from core.nmap_scan import resolve_nmap_mode_from_env, split_custom_args
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -148,41 +148,21 @@ def handle_recon():
         if not target:
             return
     
-    safe_target = re.sub(r"[^a-zA-Z0-9._-]", "_", target)
-    output_dir = client_folder / safe_target
-
-    # ── Backup previous scan results as a ZIP ─────────────────────────────
-    if output_dir.exists():
-        # Collect items to archive (everything except backup/)
-        items_to_backup = [p for p in output_dir.iterdir() if p.name != "backup"]
-        if items_to_backup:
-            ts = datetime.now().strftime("%Y%m%d-%H%M%S")
-            was_ai = (output_dir / "ai_scan").exists()
-            prefix = "ai_" if was_ai else ""
-            zip_name = f"{prefix}{safe_target}_{ts}.zip"
-            backup_dir = output_dir / "backup"
-            backup_dir.mkdir(parents=True, exist_ok=True)
-            zip_path = backup_dir / zip_name
-            with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
-                for item in items_to_backup:
-                    if item.is_dir():
-                        for file in item.rglob("*"):
-                            zf.write(file, file.relative_to(output_dir))
-                    else:
-                        zf.write(item, item.relative_to(output_dir))
-            # Remove backed-up content (keep backup/ intact)
-            for item in items_to_backup:
-                if item.is_dir():
-                    shutil.rmtree(item)
-                else:
-                    item.unlink()
-    else:
-        output_dir.mkdir(parents=True)
-
     try:
-        (output_dir / "target.txt").write_text(target, encoding="utf-8")
-    except Exception:
-        pass
+        with scan_lock():
+            _prepare_and_scan(client_folder, target)
+    except EngineBusy as e:
+        console.print(f"\n[bold red]{e}[/bold red]")
+
+    questionary.press_any_key_to_continue().ask()
+
+
+def _prepare_and_scan(client_folder, target):
+    try:
+        output_dir = prepare_output_dir(client_folder, target)
+    except ValueError as e:
+        console.print(f"\n[bold red]{e}[/bold red]")
+        return
 
     # Nmap mode set in Config (.env) is used as-is; otherwise ask as before
     nmap_mode, nmap_custom_args = resolve_nmap_mode_from_env()
@@ -214,7 +194,6 @@ def handle_recon():
     recon_main(args)
 
     console.print("\n[bold green]Scan completed.[/bold green]")
-    questionary.press_any_key_to_continue().ask()
 
 
 # =========================

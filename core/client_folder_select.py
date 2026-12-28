@@ -1,8 +1,8 @@
-import re
 import questionary
 from pathlib import Path
 from rich.console import Console
 from core.banner import print_banner
+from core.scan_prep import safe_name
 
 console = Console()
 
@@ -39,12 +39,16 @@ def select_or_create_client_folder(results_base: Path):
             if not name:
                 continue
 
-            safe_name = re.sub(r"[^a-zA-Z0-9._-]", "_", name)
-            new_path = results_base / safe_name
+            try:
+                folder_name = safe_name(name)
+            except ValueError as e:
+                console.print(f"[yellow]{e}[/yellow]")
+                continue
+            new_path = results_base / folder_name
 
             if not new_path.exists():
                 new_path.mkdir()
-                console.print(f"[+] Folder created: {safe_name}")
+                console.print(f"[+] Folder created: {folder_name}")
             else:
                 console.print("[yellow]Folder already exists.[/yellow]")
 

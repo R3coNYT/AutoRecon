@@ -5,7 +5,6 @@ _PLUGIN_DIR = Path(__file__).parent
 if str(_PLUGIN_DIR) not in sys.path:
     sys.path.insert(0, str(_PLUGIN_DIR))
 
-import re
 import shutil
 import questionary
 
@@ -22,6 +21,8 @@ from exporter    import generate_outputs
 from html_map    import generate_html_map
 from report      import print_asset_map, print_executive_summary, generate_executive_report, generate_pdf_report
 from core.client_folder_select import select_or_create_client_folder
+from core.engine import EngineBusy, scan_lock
+from core.scan_prep import safe_name
 
 
 def run_mapping(results_base: Path, plugin_base: Path, default_gw: str | None = None) -> None:
@@ -67,9 +68,23 @@ def run_mapping(results_base: Path, plugin_base: Path, default_gw: str | None = 
         if not target:
             return
 
+    try:
+        with scan_lock():
+            output_dir = map_target(client_folder, target, plugin_base, default_gw)
+    except (EngineBusy, ValueError) as e:
+        console.print(f"[red][!] {e}[/red]")
+    else:
+        if output_dir is None:
+            return
+    questionary.press_any_key_to_continue().ask()
+
+
+def map_target(client_folder: Path, target: str, plugin_base: Path, default_gw: str | None = None) -> Path | None:
+    """Map a target without asking anything. Replaces its previous results. Returns None if Nmap failed."""
     # ── Output directory ───────────────────────────────────────────────────────
-    safe_target = re.sub(r"[^a-zA-Z0-9._-]", "_", target)
-    output_dir  = client_folder / safe_target
+    if target.startswith("-"):
+        raise ValueError(f"Invalid target: {target!r}")
+    output_dir = client_folder / safe_name(target)
 
     if output_dir.exists():
         shutil.rmtree(output_dir)
@@ -84,7 +99,7 @@ def run_mapping(results_base: Path, plugin_base: Path, default_gw: str | None = 
 
     if not xml_file.exists():
         console.print("[red][!] Nmap scan failed — XML file not created.[/red]")
-        return
+        return None
 
     # ── Parse ──────────────────────────────────────────────────────────────────
     assets = parse_nmap_xml(xml_file, default_gw=default_gw)
@@ -116,7 +131,7 @@ def run_mapping(results_base: Path, plugin_base: Path, default_gw: str | None = 
 
     console.print("\n[bold green][+] Mapping complete.[/bold green]")
     console.print(f"[dim]Results saved to: {output_dir}[/dim]\n")
-    questionary.press_any_key_to_continue().ask()
+    return output_dir
 
 
 def _ask_new_target() -> str | None:

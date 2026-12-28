@@ -87,6 +87,14 @@ def test_ai_scan_archive_is_named_ai(menu, monkeypatch):
     assert list((client / "example.com" / "backup").glob("ai_example.com_*.zip"))
 
 
+def test_invalid_target_goes_back_to_the_menu(menu, monkeypatch):
+    client, calls = menu
+    (client.parent / "other").mkdir()
+    monkeypatch.setattr(AutoRecon, "questionary", Answers(".."))
+    AutoRecon.handle_recon()
+    assert calls == [] and (client.parent / "other").exists()
+
+
 # ── Audit ─────────────────────────────────────────────────────────────────────
 
 def test_domain_report(offline, tmp_path):

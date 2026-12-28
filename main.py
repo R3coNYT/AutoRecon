@@ -4,6 +4,7 @@ from pathlib import Path
 from core.orchestrator import run_audit
 from core.nmap_scan import resolve_nmap_mode_from_env
 from core.logger import setup_logging
+from core.engine import EngineBusy, scan_lock
 
 # Load .env from the project root (if present) — populates os.environ
 try:
@@ -62,6 +63,11 @@ def build_parser():
 def main(cli_args=None):
     parser = build_parser()
     args = parser.parse_args(cli_args)
+    with scan_lock():
+        return _run(args)
+
+
+def _run(args):
 
     log = setup_logging(args.target, args.output_dir)
     log.info("Starting audit for target: %s", args.target)
@@ -128,4 +134,7 @@ def main(cli_args=None):
     return result_paths
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except EngineBusy as e:
+        raise SystemExit(str(e))

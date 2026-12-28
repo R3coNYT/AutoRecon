@@ -26,6 +26,7 @@ import json
 import logging
 import shutil
 import subprocess
+import sys
 import re
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs
@@ -52,12 +53,17 @@ def _find_sqlmap() -> str | None:
     if found := shutil.which("sqlmap"):
         return found
     for candidate in _SQLMAP_CANDIDATES:
-        if shutil.which(candidate):
-            return candidate
+        if found := shutil.which(candidate):
+            return found
         p = Path(candidate)
         if p.exists():
             return str(p)
     return None
+
+
+def _sqlmap_cmd(sqlmap_bin: str) -> list[str]:
+    """Windows cannot execute a .py file directly."""
+    return [sys.executable, sqlmap_bin] if sqlmap_bin.endswith(".py") else [sqlmap_bin]
 
 
 def _has_injectable_surface(url: str) -> bool:
@@ -89,7 +95,7 @@ def _run_sqlmap(
     url_out_dir.mkdir(parents=True, exist_ok=True)
 
     cmd = [
-        sqlmap_bin,
+        *_sqlmap_cmd(sqlmap_bin),
         "-u", url,
         "--batch",           # never ask user input
         "--level", "2",      # test headers + cookies as well
