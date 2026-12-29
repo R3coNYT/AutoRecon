@@ -150,6 +150,29 @@ def test_options_and_nmap_mode_of_the_request(bridge, tmp_path):
     assert (options["threads"], options["max_pages"]) == (16, 150)
 
 
+def test_the_scope_of_the_target_is_used_and_its_passwords_hidden(bridge, tmp_path):
+    (tmp_path / "scopes" / "acme").mkdir(parents=True)
+    account = {"url": "https://example.com/login", "login": "demo", "password": "secret-key-123456"}
+    (tmp_path / "scopes" / "acme" / "example.com.json").write_text(json.dumps(
+        {"client": "acme", "target": "example.com", "scope": {"targets": ["example.com"], "credentials": [account]}}))
+    b = bridge("noisy")
+    b.send(request())
+    assert b.finish()["state"] == "completed"
+    assert {e["host"] for e in b.events if e["type"] == "host_done"} == {"example.com"}
+    assert "secret-key-123456" not in json.dumps(b.events)
+    report = tmp_path / "acme" / "example.com" / "report.json"
+    assert "secret-key-123456" not in report.read_text() and json.loads(report.read_text())["scope"]["targets"] == ["example.com"]
+
+
+def test_a_damaged_scope_stops_the_scan(bridge, tmp_path):
+    (tmp_path / "scopes" / "acme").mkdir(parents=True)
+    (tmp_path / "scopes" / "acme" / "example.com.json").write_text("{")
+    b = bridge()
+    b.send(request())
+    end = b.finish()
+    assert end["state"] == "failed" and "scope" in end["reason"] and not (tmp_path / "acme").exists()
+
+
 # ── Failures ──────────────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("scenario, reason", [("failing", "boom"), ("no-nmap", "nmap was not found")])

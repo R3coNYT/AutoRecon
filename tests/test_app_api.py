@@ -22,6 +22,15 @@ def test_one_answer_per_request():
     assert "error" in ask(b"nonsense\n")
 
 
+def test_scopes(monkeypatch, tmp_path):
+    from core import scope
+    monkeypatch.setattr(scope, "FOLDER", tmp_path)
+    found = app_api.ACTIONS["parseScope"]({"text": "Targets\nhttps://a.example login: demo password: Example-1"})
+    saved = app_api.ACTIONS["saveScope"]({"client": "Acme & co", "target": "a.example", "scope": found})
+    assert saved == app_api.ACTIONS["scopes"]({}) and saved[0]["client"] == "Acme___co"
+    assert saved[0]["scope"]["credentials"] == [{"url": "https://a.example", "login": "demo"}]
+
+
 def test_a_broken_plugin_does_not_hide_the_others(monkeypatch, tmp_path):
     for name, manifest in {
         "good": {"name": "Good", "app": {"fields": [{"name": "host", "type": "target"}, {"name": "note", "type": "x"}]}},

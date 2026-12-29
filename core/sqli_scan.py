@@ -77,6 +77,8 @@ def _run_sqlmap(
     output_dir: Path,
     timeout: int,
     extra_args: list[str] | None = None,
+    forms: bool = True,
+    gentle: bool = False,
 ) -> list[dict]:
     """
     Run sqlmap against a single URL and return a list of finding dicts.
@@ -98,13 +100,14 @@ def _run_sqlmap(
         *_sqlmap_cmd(sqlmap_bin),
         "-u", url,
         "--batch",           # never ask user input
-        "--level", "2",      # test headers + cookies as well
+        # 2 also tests the cookies, and would break the session of an account
+        "--level", "1" if gentle else "2",
         "--risk", "1",       # only safe payloads
-        "--forms",           # also try HTML forms on the page
+        *(["--forms"] if forms else []),  # also try HTML forms on the page
         "--output-dir", str(url_out_dir),
         "--timeout", str(timeout),
         "--retries", "1",
-        "--threads", "3",
+        "--threads", "1" if gentle else "3",
         "--smart",           # skip targets that clearly don't have injection points
         "--no-cast",         # faster, less noise
         "--technique", "BEUS",  # Boolean, Error, Union, Stacked — skip time-based (T)
@@ -180,6 +183,9 @@ def scan_sqli(
     pages: list[dict],
     output_dir: Path,
     timeout: int = 7,
+    forms: bool = True,
+    gentle: bool = False,
+    extra_args: list[str] | None = None,
 ) -> list[dict]:
     """
     Run SQLmap against all crawled pages that have injectable surfaces.
@@ -188,6 +194,9 @@ def scan_sqli(
         pages:      List of page dicts from crawl_site() — each has {"url": ...}.
         output_dir: Base directory to store sqlmap output files.
         timeout:    Per-request timeout hint (sqlmap uses a larger internal timeout).
+        forms:      False to leave the forms alone and only test the parameters of the addresses.
+        gentle:     Fewer tests, one at a time.
+        extra_args: More arguments for sqlmap.
 
     Returns:
         List of finding dicts with keys:
@@ -221,6 +230,8 @@ def scan_sqli(
                    ".css", ".js", ".woff", ".woff2", ".ttf", ".pdf"):
             continue
 
-        findings.extend(_run_sqlmap(url, sqli_out, timeout))
+        if not forms and not _has_injectable_surface(url):
+            continue
+        findings.extend(_run_sqlmap(url, sqli_out, timeout, extra_args, forms, gentle))
 
     return findings

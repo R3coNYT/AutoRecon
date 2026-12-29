@@ -492,6 +492,29 @@ def _page(pages, key) -> Paragraph:
     return Paragraph(f"<a href={quoteattr('#' + key)}>{pages.get(key, '')}</a>", SMALL)
 
 
+# ── Scope ─────────────────────────────────────────────────────────────────────
+
+def _scope(scope) -> list:
+    """What was agreed before the scan, and what came of it."""
+    if not isinstance(scope, dict):
+        return []
+    lines = lambda name: [P(item, SMALL, 400) for item in scope.get(name) or []]
+    applied = scope.get("rules") or []
+    states = {"ok": ("Signed in", "low"), "failed": ("Failed", "high"), "unused": ("Not used", "none")}
+    accounts = [[P(a.get("login"), SMALL), link(a.get("url")), Label(*states.get(a.get("state"), states["unused"])), a.get("reason") or ""]
+                for a in scope.get("credentials") or []]
+    skipped = [[item.get("host"), item.get("reason")] for item in scope.get("skipped") or []]
+    return [
+        PageBreak(), Heading("Scope", H1, "scope", 0),
+        P("What was agreed for this target. Addresses out of scope were not contacted.", MUTE),
+        *titled("Targets", lines("targets") or [P("No list: the target and its subdomains.", SMALL)]),
+        *titled("Known technologies", lines("technologies")), *titled("Out of scope", lines("outOfScope")),
+        *titled("Forbidden", [*lines("forbidden"), applied and P(f"Left out by the scan: {', '.join(applied).lower()}.", MUTE)]),
+        *titled("Accounts used", table(["Login", "Page", "Result", "Reason"], accounts, [18, 42, 14, 26])),
+        *titled("Hosts left out", table(["Host", "Reason"], skipped, [40, 60])),
+    ]
+
+
 # ── Findings ──────────────────────────────────────────────────────────────────
 
 def _findings(hosts, every) -> list:
@@ -700,7 +723,8 @@ def _addresses(host, _) -> list:
     for entry in entries:
         parts = urlsplit(entry["url"])
         sites.setdefault(f"{parts.scheme}://{parts.netloc}", []).append(entry)
-    names = {"start": "Start", "link": "Link", "sitemap": "Sitemap", "robots.txt": "robots.txt", "directory search": "Search"}
+    names = {"start": "Start", "link": "Link", "sitemap": "Sitemap", "robots.txt": "robots.txt", "directory search": "Search",
+             "scope": "Scope", "account": "Account"}
     content = []
     for site, items in sites.items():
         rows = []
@@ -749,12 +773,9 @@ def _inputs(host, _) -> list:
     rows = [[link(entry.get("url")), entry.get("method") or "GET", ", ".join(map(str, entry.get("parameters") or []))]
             for entry in host.get("param_discovery") or []]
     story += titled("Hidden parameters", table(["Address", "Method", "Names"], rows, [42, 12, 46]), H3)
-    rows = [[link(b.get("url")), "Public" if b.get("public") else "Private", "Link in a page" if b.get("source") == "page_reference" else "Guessed name"]
-            for b in host.get("cloud_buckets") or [] if b.get("public") or b.get("source") == "page_reference"]
-    guessed = len(host.get("cloud_buckets") or []) - len(rows)
-    more = guessed and P(f"{plural(guessed, 'private storage space')} with a similar name also exist{'s' * (guessed == 1)}. "
-                         "They can belong to anyone, and are listed in report.json.", MUTE)
-    story += titled("Cloud storage", [*table(["Address", "Access", "Found by"], rows, [60, 18, 22]), more], H3)
+    rows = [[link(b.get("url")), "Public" if b.get("public") else "Does not exist" if b.get("missing") else "Private", "Link in a page" if b.get("source") == "page_reference" else "Guessed name"]
+            for b in host.get("cloud_buckets") or [] if b.get("own") or b.get("source") == "page_reference"]
+    story += titled("Cloud storage", table(["Address", "Access", "Found by"], rows, [60, 18, 22]), H3)
     return titled("Forms, parameters and storage", story[:]) if story else []
 
 
@@ -852,7 +873,8 @@ def write_pdf(report: dict, pdf_path: Path):
         out = BytesIO()
         doc = _Document(out, cover, footer, title=f"Security audit report: {clean(target, 200)}", subject=clean(target, 200),
                         author=clean(identity[2] or "AutoRecon", 200), creator="AutoRecon")
-        story = [Spacer(1, 1), NextPageTemplate("page"), PageBreak(), *_summary(report, hosts, every, pages), *_findings(hosts, every)]
+        story = [Spacer(1, 1), NextPageTemplate("page"), PageBreak(), *_summary(report, hosts, every, pages),
+                 *_scope(report.get("scope")), *_findings(hosts, every)]
         for name, host in hosts.items():
             story += _host(name, host, pdf_path.parent)
         doc.build(story + _about(date, identity))

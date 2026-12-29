@@ -63,10 +63,13 @@ export function collectFindings(host: HostReport): Finding[] {
   for (const port of host.nmap_structured?.open_ports ?? [])
     if (SENSITIVE_PORTS[port.port])
       add("medium", "Sensitive port", `${SENSITIVE_PORTS[port.port]} is reachable`, `${port.port}/${port.proto}`);
-  // A private bucket with a guessed name can belong to anyone
+  // Before the engine 1.2, names were guessed without any proof that they belong to the target
   for (const f of host.cloud_buckets ?? []) {
-    const linked = f.source === "page_reference";
-    if (f.public) add(linked ? "high" : "medium", "Cloud bucket", `Public bucket ${f.bucket_name ?? ""}`.trim(), f.url, linked);
+    const used = f.source === "page_reference";
+    const own = f.own ?? used;
+    const name = `“${f.bucket_name ?? "?"}”`;
+    if (f.missing) add("high", "Abandoned storage", `Storage ${name} no longer exists`, f.url, false);
+    else if (f.public && (own || used)) add(own ? "high" : "medium", "Cloud storage", `Public storage ${name}`, f.url, own);
   }
   for (const f of host.jwt_findings ?? [])
     if (f.issues?.length) add(severityFromName(f.severity, "info"), "JWT", f.issues.join(". "), f.source);
@@ -97,8 +100,17 @@ export function collectFindings(host: HostReport): Finding[] {
     add(severityFromName(f.severity, "medium"), "HTTP method", f.warning ?? f.method, f.url);
   for (const f of host.open_redirects ?? [])
     add("medium", "Open redirect", `Parameter “${f.parameter ?? "unknown"}”`, f.url);
-  for (const f of host.nuclei ?? [])
-    add(severityFromName(f.info?.severity, "info"), "Nuclei", f.info?.name ?? "Unnamed template", f["matched-at"]);
+  // One answer per header or version: joined for each address
+  const templates = new Map<string, NonNullable<HostReport["nuclei"]>>();
+  for (const f of host.nuclei ?? []) {
+    const key = JSON.stringify([f.info?.name, f["matched-at"]]);
+    templates.set(key, [...(templates.get(key) ?? []), f]);
+  }
+  for (const same of templates.values()) {
+    const matched = [...new Set(same.map((f) => f["matcher-name"]).filter(Boolean))].join(", ");
+    const name = same[0].info?.name ?? "Unnamed template";
+    add(severityFromName(same[0].info?.severity, "info"), "Nuclei", matched ? `${name} (${matched})` : name, same[0]["matched-at"]);
+  }
   const missing = host.security_headers?.missing ?? [];
   if (missing.length)
     add("low", "Security header", plural(missing.length, "missing security header"), missing.map((h) => h.header).join(", "));

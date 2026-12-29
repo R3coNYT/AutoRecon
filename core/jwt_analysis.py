@@ -14,7 +14,6 @@ import json
 import logging
 import re
 import time
-import urllib.request
 
 log = logging.getLogger("recon-audit")
 
@@ -161,24 +160,9 @@ def _extract_tokens_from_text(text: str, source: str) -> list[dict]:
     return results
 
 
-def _fetch_js(url: str, timeout: int = 8) -> str:
-    """Fetch a JS file and return its content."""
-    try:
-        req = urllib.request.Request(url, headers={"User-Agent": "AutoRecon/1.0"})
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return resp.read(512 * 1024).decode("utf-8", errors="replace")
-    except Exception:
-        return ""
-
-
-def scan_jwt_tokens(pages: list[dict], headers: dict | None = None,
-                    timeout: int = 8) -> list[dict]:
+def scan_jwt_tokens(pages: list[dict], headers: dict | None = None, scripts: dict | None = None) -> list[dict]:
     """
-    Main entry point. Scans:
-      - HTTP response headers (Authorization, Set-Cookie)
-      - Crawled page HTML content
-      - JS files linked in pages
-
+    Look for tokens in the response headers, the pages (their "html") and the scripts ({address: content}).
     Returns deduplicated list of JWT analysis dicts.
     """
     findings = []
@@ -197,32 +181,13 @@ def scan_jwt_tokens(pages: list[dict], headers: dict | None = None,
             text = str(hdr_val)
             _add(_extract_tokens_from_text(text, f"header:{hdr_name}"))
 
-    # 2. Scan page HTML + cookies
-    js_urls_found = set()
+    # 2. Scan pages
     for page in pages:
-        html = page.get("html", "") or ""
-        page_url = page.get("url", "page")
-        _add(_extract_tokens_from_text(html, f"page:{page_url}"))
+        _add(_extract_tokens_from_text(page.get("html") or "", f"page:{page.get('url', 'page')}"))
 
-        # Collect JS URLs
-        for m in re.finditer(r'src=["\']([^"\']+\.js(?:\?[^"\']*)?)["\']', html, re.IGNORECASE):
-            js_ref = m.group(1)
-            if js_ref.startswith("http"):
-                js_urls_found.add(js_ref)
-            elif js_ref.startswith("/") and page_url.startswith("http"):
-                from urllib.parse import urljoin
-                js_urls_found.add(urljoin(page_url, js_ref))
-
-        # Scan cookies stored in page data
-        cookies_raw = page.get("cookies", "")
-        if cookies_raw:
-            _add(_extract_tokens_from_text(str(cookies_raw), f"cookie:{page_url}"))
-
-    # 3. Scan JS files (limit to 20)
-    for js_url in list(js_urls_found)[:20]:
-        content = _fetch_js(js_url, timeout)
-        if content:
-            _add(_extract_tokens_from_text(content, f"js:{js_url}"))
+    # 3. Scan scripts
+    for url, content in (scripts or {}).items():
+        _add(_extract_tokens_from_text(content, f"js:{url}"))
 
     if findings:
         log.info("JWT analysis: %d token(s) found, %d with issues",

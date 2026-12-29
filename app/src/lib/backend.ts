@@ -11,7 +11,9 @@ import type {
   NetworkMap,
   Plugin,
   Report,
+  SavedScope,
   ScanRequest,
+  Scope,
   Settings,
   SettingsChanges,
   SetupEvent,
@@ -32,6 +34,12 @@ export interface Backend {
   readReport(id: string): Promise<Report>;
   /** Opens the folder of a scan, or one of its files. */
   openItem(id: string, file?: string): Promise<void>;
+  /** Every saved scope, without the passwords. */
+  listScopes(): Promise<SavedScope[]>;
+  /** An empty scope removes the saved one. */
+  saveScope(client: string, target: string, scope: Scope): Promise<SavedScope[]>;
+  /** Reads a brief written by people. */
+  parseScope(text: string): Promise<Scope>;
   startScan(request: ScanRequest): Promise<void>;
   /** Replays the events of the current or last scan, then sends the next ones. */
   watchScan(onEvent: (event: EngineEvent) => void): Promise<void>;
@@ -67,6 +75,9 @@ export const tauriBackend: Backend = {
   listResults: () => invoke("list_results"),
   readReport: (id) => invoke("read_report", { id }),
   openItem: (id, file) => invoke("open_item", { id, file: file ?? null }),
+  listScopes: () => invoke("list_scopes"),
+  saveScope: (client, target, scope) => invoke("save_scope", { client, target, scope }),
+  parseScope: (text) => invoke("parse_scope", { text }),
   startScan: (request) => invoke("start_scan", { request }),
   watchScan: (onEvent) => invoke("watch_scan", { channel: new Channel<EngineEvent>(onEvent) }),
   stopScan: () => invoke("stop_scan"),

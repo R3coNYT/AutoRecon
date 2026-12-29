@@ -11,6 +11,47 @@ export interface ScanRequest {
   options: Record<string, boolean>;
 }
 
+/** Kinds of tests that a scan can leave out. Same names as RULES in core/scope.py. */
+export type Rule = "dos" | "load" | "fuzz" | "forms";
+
+export interface Credential {
+  /** Page where the account signs in */
+  url: string;
+  login: string;
+  /** Never comes back from the engine. Absent: the saved one stays */
+  password?: string | null;
+}
+
+/** What was agreed for a target */
+export interface Scope {
+  /** Pages, names, *.names, addresses and ranges. With a list, nothing else is scanned */
+  targets: string[];
+  credentials: Credential[];
+  technologies: string[];
+  outOfScope: string[];
+  rules: Rule[];
+  /** In the words of the client */
+  forbidden: string[];
+}
+
+export interface SavedScope {
+  /** Name of the folder of the client */
+  client: string;
+  target: string;
+  scope: Scope;
+}
+
+/** The scope inside a report, with what came of it */
+export interface ReportScope {
+  targets?: string[];
+  credentials?: { url: string; login: string; state: "ok" | "failed" | "unused"; reason?: string | null }[];
+  technologies?: string[];
+  outOfScope?: string[];
+  rules?: string[];
+  forbidden?: string[];
+  skipped?: { host: string; reason: string }[];
+}
+
 /** Events of the engine, plus those the shell adds (see scan.rs). `at` is seconds since the scan started. */
 export type EngineEvent =
   | { type: "requested"; request: ScanRequest }
@@ -52,8 +93,10 @@ export interface WebPage {
   title?: string | null;
   type?: string | null;
   redirects_to?: string | null;
-  /** start, link, sitemap or robots.txt */
+  /** start, link, scope, sitemap or robots.txt */
   found?: string;
+  /** Account that opened it */
+  login?: string;
 }
 
 /** One entry of `subdomains` in report.json. Old or partial reports may miss any field. */
@@ -73,7 +116,7 @@ export interface HostReport {
         confirmed?: boolean;
       }[]
     | null;
-  nuclei?: { info?: { name?: string; severity?: string }; "matched-at"?: string }[] | null;
+  nuclei?: { info?: { name?: string; severity?: string }; "matched-at"?: string; "matcher-name"?: string }[] | null;
   xss_findings?: { url: string; parameter?: string; evidence?: string }[] | null;
   sqli_findings?: { url: string; parameter?: string; evidence?: string }[] | null;
   cors_findings?: { url: string; severity?: string; warning?: string }[] | null;
@@ -90,7 +133,18 @@ export interface HostReport {
   jwt_findings?: { source?: string; issues?: string[]; severity?: string }[] | null;
   takeover?: { vulnerable?: boolean | "potential"; warning?: string; cname?: string | null } | null;
   service_checks?: Record<string, { warning?: string | null; note?: string } | null> | null;
-  cloud_buckets?: { url: string; public?: boolean; bucket_name?: string; source?: string }[] | null;
+  cloud_buckets?:
+    | {
+        url: string;
+        public?: boolean;
+        bucket_name?: string;
+        source?: string;
+        /** From here, since the engine 1.2 */
+        own?: boolean;
+        missing?: boolean;
+        found_in?: string | null;
+      }[]
+    | null;
   dns_audit?: {
     zone_transfer?: { warning?: string | null } | null;
     email_security?: Record<string, { warning?: string | null } | null> | null;
@@ -136,6 +190,8 @@ export interface Report {
   /** Why report.json could not be read */
   error?: string | null;
   hosts: Record<string, HostReport>;
+  /** Only in an open report */
+  scope?: ReportScope | null;
   files: { name: string; size: number }[];
 }
 

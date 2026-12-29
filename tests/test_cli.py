@@ -9,6 +9,7 @@ import pytest
 import AutoRecon
 import core.orchestrator as orchestrator
 import main
+from core import scope as scopes
 from core.logger import TqdmLoggingHandler, setup_logging
 from core.utils_timer import step_timer
 
@@ -42,6 +43,7 @@ def menu(monkeypatch, tmp_path):
     client.mkdir()
     calls = []
     monkeypatch.setattr(AutoRecon, "RESULTS_DIR", tmp_path)
+    monkeypatch.setattr(scopes, "FOLDER", tmp_path / "scopes")
     monkeypatch.setattr(AutoRecon, "select_or_create_client_folder", lambda base: client)
     monkeypatch.setattr(AutoRecon, "draw_header", lambda: None)
     monkeypatch.setattr(AutoRecon, "loading", lambda *a: None)
@@ -52,7 +54,7 @@ def menu(monkeypatch, tmp_path):
 
 def test_new_target(menu, monkeypatch):
     client, calls = menu
-    monkeypatch.setattr(AutoRecon, "questionary", Answers("192.168.1.0/24", False))
+    monkeypatch.setattr(AutoRecon, "questionary", Answers("192.168.1.0/24", False, False))
     AutoRecon.handle_recon()
     out = client / "192.168.1.0_24"
     assert (out / "target.txt").read_text(encoding="utf-8") == "192.168.1.0/24"
@@ -70,7 +72,7 @@ def test_scanning_again_archives_the_previous_scan(menu, monkeypatch):
     (out / "target.txt").write_text("example.com")
     (out / "backup").mkdir()
     (out / "backup" / "older.zip").write_text("keep")
-    monkeypatch.setattr(AutoRecon, "questionary", Answers("example.com", True))
+    monkeypatch.setattr(AutoRecon, "questionary", Answers("example.com", False, True))
     AutoRecon.handle_recon()
     assert sorted(p.name for p in out.iterdir()) == ["backup", "target.txt"]
     archive = next((out / "backup").glob("example.com_*.zip"))
@@ -82,9 +84,31 @@ def test_scanning_again_archives_the_previous_scan(menu, monkeypatch):
 def test_ai_scan_archive_is_named_ai(menu, monkeypatch):
     client, _ = menu
     (client / "example.com" / "ai_scan").mkdir(parents=True)
-    monkeypatch.setattr(AutoRecon, "questionary", Answers("example.com", False))
+    monkeypatch.setattr(AutoRecon, "questionary", Answers("example.com", False, False))
     AutoRecon.handle_recon()
     assert list((client / "example.com" / "backup").glob("ai_example.com_*.zip"))
+
+
+def test_the_scope_is_written_in_an_editor_and_given_to_the_scan(menu, monkeypatch):
+    client, calls = menu
+    shown = []
+
+    def editor(file):
+        shown.append(file.read_text(encoding="utf-8"))
+        text = "Targets\nhttps://example.com/app # login: demo / password: hunter2-x\nForbidden\nDoS\n" if len(shown) == 1 else \
+            shown[-1] + "Load tests\n"
+        file.write_text(text, encoding="utf-8")
+        return True
+    monkeypatch.setattr(AutoRecon, "_open_editor", editor)
+    for _ in range(2):
+        monkeypatch.setattr(AutoRecon, "questionary", Answers("➕ Add a target", "example.com", True, False)
+                            if shown else Answers("example.com", True, False))
+        AutoRecon.handle_recon()
+    file = scopes.file_of("acme", "example.com")
+    assert calls[1][-2:] == ["--scope", str(file)]
+    saved = scopes.load("acme", "example.com")
+    assert saved["rules"] == ["dos", "load"] and saved["credentials"][0]["password"] == "hunter2-x"
+    assert "hunter2-x" not in shown[1] and "(saved)" in shown[1]
 
 
 def test_invalid_target_goes_back_to_the_menu(menu, monkeypatch):

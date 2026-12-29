@@ -31,6 +31,27 @@ struct ScanRequest {
     options: BTreeMap<String, bool>,
 }
 
+/// An account to test with. The engine keeps the password: it never comes back, and None leaves it as it is.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Credential {
+    url: String,
+    login: String,
+    password: Option<String>,
+}
+
+/// What was agreed for a target (see core/scope.py).
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Scope {
+    targets: Vec<String>,
+    credentials: Vec<Credential>,
+    technologies: Vec<String>,
+    out_of_scope: Vec<String>,
+    rules: Vec<String>,
+    forbidden: Vec<String>,
+}
+
 /// What runs besides scans: a plugin, a map or the installation of a tool.
 #[derive(Clone, Default)]
 struct Job(Scan);
@@ -257,6 +278,23 @@ async fn choose_image(app: AppHandle, engine: State<'_, Engine>, kind: ImageKind
 }
 
 #[tauri::command]
+async fn list_scopes(engine: State<'_, Engine>) -> Result<Value, String> {
+    ask(&engine, json!({ "action": "scopes" })).await
+}
+
+/// Save the scope of a target, or remove it when it is empty. Returns every scope.
+#[tauri::command]
+async fn save_scope(engine: State<'_, Engine>, client: String, target: String, scope: Scope) -> Result<Value, String> {
+    ask(&engine, json!({ "action": "saveScope", "client": client, "target": target, "scope": scope })).await
+}
+
+/// Read a brief written by people.
+#[tauri::command]
+async fn parse_scope(engine: State<'_, Engine>, text: String) -> Result<Value, String> {
+    ask(&engine, json!({ "action": "parseScope", "text": text })).await
+}
+
+#[tauri::command]
 async fn list_tools(engine: State<'_, Engine>) -> Result<Value, String> {
     ask(&engine, json!({ "action": "tools" })).await
 }
@@ -359,6 +397,9 @@ pub fn run() {
             read_settings,
             save_settings,
             choose_image,
+            list_scopes,
+            save_scope,
+            parse_scope,
             list_tools,
             list_plugins,
             list_maps,

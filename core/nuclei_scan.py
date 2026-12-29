@@ -15,15 +15,36 @@ NUCLEI_TIMEOUT = int(os.environ.get("NUCLEI_TIMEOUT", 900))
 _running = threading.Semaphore(2)
 
 
-def run_nuclei(targets, output_dir=None, target_name=None, severity=None, problem=None, timeout=None):
-    """problem(reason) is called when nuclei failed or was stopped before the end."""
+def limits_of(scope) -> list:
+    """Arguments that keep nuclei inside a scope (core/scope.py)."""
+    limits, tags = [], []
+    if scope.forbids("dos"):
+        tags.append("dos")
+    if scope.forbids("fuzz"):
+        tags += ["fuzz", "fuzzing", "bruteforce", "brute-force"]
+    if scope.forbids("forms"):
+        tags += ["default-login", "intrusive"]
+    if tags:
+        limits += ["-exclude-tags", ",".join(tags)]
+    if scope.forbids("load"):
+        limits += ["-rate-limit", "30", "-concurrency", "5"]
+    if scope.exclusions:
+        limits.append("-disable-redirects")
+    return limits
+
+
+def run_nuclei(targets, output_dir=None, target_name=None, severity=None, problem=None, timeout=None, limits=()):
+    """
+    problem(reason) is called when nuclei failed or was stopped before the end.
+    limits: more arguments, see limits_of().
+    """
     problem = problem or (lambda reason: None)
     timeout = timeout or NUCLEI_TIMEOUT
     if isinstance(targets, list):
         targets = "\n".join(targets)
 
     # -jsonl replaced -json in nuclei 3
-    cmd = [NUCLEI_BIN, "-jsonl", "-silent", "-omit-raw", "-omit-template"]
+    cmd = [NUCLEI_BIN, "-jsonl", "-silent", "-omit-raw", "-omit-template", *limits]
     if severity:
         cmd += ["-severity", severity]
 

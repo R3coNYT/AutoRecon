@@ -106,7 +106,19 @@ def list_tools(_request) -> list:
     return check_all()
 
 
+def _scope(name):
+    def call(request):
+        from core import scope
+        if name == "parse":
+            return scope.parse(request["text"])
+        if name == "save":
+            scope.save(request["client"], request["target"], request["scope"])
+        return scope.every()
+    return call
+
+
 ACTIONS = {
+    "scopes": _scope("list"), "saveScope": _scope("save"), "parseScope": _scope("parse"),
     "settings": _settings("read"), "saveSettings": _settings("save"), "setImage": _settings("image"),
     "tools": list_tools, "plugins": list_plugins, "maps": list_maps, "attachMap": attach_map,
 }

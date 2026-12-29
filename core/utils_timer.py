@@ -16,6 +16,7 @@ checks: ContextVar = ContextVar("checks", default=None)
 class _Step:
     reason = None
     limit = None
+    skipped = None
 
     def fail(self, reason):
         """Report the step as failed although it raised nothing."""
@@ -24,6 +25,10 @@ class _Step:
     def partial(self, reason):
         """The step gave what it could, but did not check everything."""
         self.limit = str(reason)
+
+    def skip(self, reason):
+        """The step was not allowed to run."""
+        self.skipped = str(reason)
 
 
 @contextmanager
@@ -53,10 +58,11 @@ def step_timer(step_name: str, host=None, step=None):
     log.info("✔ %s finished in %ss", step_name, elapsed)
     if current.reason is None:
         # The checks return nothing when their tool is missing, which must not look like a clean result
-        tool = step and missing_tool(step)
-        if tool:
-            record("skipped", f"{tool} is not installed")
-            emit("skipped", reason=f"{tool} is not installed")
+        tool = step and not current.skipped and missing_tool(step)
+        skipped = current.skipped or tool and f"{tool} is not installed"
+        if skipped:
+            record("skipped", skipped)
+            emit("skipped", reason=skipped)
         elif current.limit:
             record("partial", current.limit)
             emit("done")

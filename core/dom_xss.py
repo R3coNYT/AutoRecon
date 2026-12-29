@@ -59,9 +59,12 @@ def _inject_fragment(url: str, payload: str) -> str:
     return urllib.parse.urlunparse(parsed._replace(fragment=urllib.parse.quote(payload)))
 
 
-def scan_dom_xss(pages: list[dict], timeout: int = 15) -> list[dict]:
+def scan_dom_xss(pages: list[dict], timeout: int = 15, allowed=None, cookies: list | None = None,
+                 blocked: list | None = None) -> list[dict]:
     """
     Run DOM XSS tests via Playwright against crawled pages.
+    allowed(url): false for an address that the browser must not load. blocked: names it must not reach, even through
+    a redirect, which allowed() does not see. cookies: session to use.
 
     Returns list of findings:
     [
@@ -110,14 +113,19 @@ def scan_dom_xss(pages: list[dict], timeout: int = 15) -> list[dict]:
 
     log.info("DOM XSS: testing %d URL+payload combinations via Playwright...", len(test_targets))
 
+    rules = ["--host-resolver-rules=" + ",".join(f"MAP {name} ~NOTFOUND" for name in blocked)] if blocked else []
     with sync_playwright() as p:
         try:
-            browser = p.chromium.launch(headless=True, args=["--no-sandbox", "--disable-dev-shm-usage"])
+            browser = p.chromium.launch(headless=True, args=["--no-sandbox", "--disable-dev-shm-usage", *rules])
         except Exception as e:
             log.warning("Playwright could not launch browser: %s", e)
             return []
 
         context = browser.new_context(ignore_https_errors=True)
+        if cookies:
+            context.add_cookies(cookies)
+        if allowed:
+            context.route("**/*", lambda route: route.continue_() if allowed(route.request.url) else route.abort())
 
         for target in test_targets:
             test_url = target["url"]

@@ -305,6 +305,7 @@ time,
   text-underline-offset: 3px;
 }
 input:not([type="radio"], [type="checkbox"]),
+textarea,
 .select {
   width: 100%;
   min-height: 34px;
@@ -375,6 +376,13 @@ input:not([type="radio"], [type="checkbox"]),
     translate: 0 var(--from, -4px);
   }
 }
+textarea {
+  display: block;
+  padding: 8px 10px;
+  line-height: 1.55;
+  resize: vertical;
+}
+textarea::placeholder,
 input::placeholder {
   color: var(--muted);
   opacity: 1;
@@ -424,6 +432,9 @@ legend {
   color: var(--amber);
   font-size: 0.75rem;
   white-space: nowrap;
+}
+.check small.muted {
+  color: var(--muted);
 }
 .pair {
   display: grid;
@@ -601,6 +612,89 @@ td > .tag:first-child,
 .mode small {
   color: var(--muted);
   font-size: 0.8125rem;
+}
+
+/* Scope */
+.scope-row {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.scope-row strong {
+  font-weight: 560;
+}
+.scope-row p {
+  font-size: 0.8125rem;
+}
+.scope-form {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
+  gap: 28px 48px;
+  max-width: 1160px;
+}
+.scope-form > section {
+  display: grid;
+  gap: 22px;
+  align-content: start;
+}
+.brief {
+  display: grid;
+  gap: 14px;
+  max-width: 1160px;
+  margin-bottom: 28px;
+  padding-bottom: 24px;
+  border-bottom: 1px solid var(--line);
+}
+.accounts {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+}
+.account {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: 8px;
+  width: 100%;
+}
+.account > :first-child {
+  grid-column: 1 / -1;
+}
+.account + .account {
+  margin-top: 8px;
+}
+.accounts legend {
+  margin-bottom: 6px;
+}
+.scope-lists {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: 24px 48px;
+}
+.button.icon {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  padding: 0;
+}
+.accounts .button.small {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+}
+.check.rule {
+  align-items: start;
+  padding: 5px 0;
+}
+.check.rule input {
+  margin-top: 3px;
+}
+.check.rule .hint {
+  display: block;
+  margin-top: 0;
 }
 
 /* Hosts next to content */

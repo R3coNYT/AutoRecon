@@ -5,6 +5,7 @@ from core.orchestrator import run_audit
 from core.nmap_scan import resolve_nmap_mode_from_env
 from core.logger import setup_logging
 from core.engine import EngineBusy, scan_lock
+from core.scope import read_file, summary
 
 # Load .env from the project root (if present) — populates os.environ
 try:
@@ -57,6 +58,9 @@ def build_parser():
     p.add_argument("--pdf", action="store_true", help="Generate PDF report")
     p.add_argument("--json", action="store_true", help="Always write JSON report")
     p.add_argument("--full", action="store_true", help="Run full Nmap scan (all ports)")
+    p.add_argument("--scope", default=None, metavar="FILE",
+                   help="Targets, accounts, technologies, exclusions and forbidden tests: a text file with one title "
+                        "per part (see the README), or a JSON file")
     p.add_argument("--output-dir", help="Custom output directory", default=None)
     return p
 
@@ -74,9 +78,16 @@ def main(cli_args=None):
 
 
 def _run(args):
+    # First: a scope that cannot be read must stop everything
+    try:
+        scope = read_file(args.scope) if args.scope else None
+    except (OSError, ValueError) as e:
+        raise SystemExit(f"The scope cannot be used: {e}")
 
     log = setup_logging(args.target, args.output_dir)
     log.info("Starting audit for target: %s", args.target)
+    if scope:
+        log.info("Scope: %s", summary(scope))
 
     # ── AI configuration (from .env / environment) ────────────────────────
     enable_ai_env = os.environ.get("ENABLE_AI", "false").strip().lower()
@@ -95,6 +106,9 @@ def _run(args):
             "ENABLE_AI=true but OPENAI_API_KEY is not set — AI mode disabled. "
             "Add your key to the .env file."
         )
+        enable_ai = False
+    if enable_ai and scope:
+        log.warning("The AI scan chooses its own commands and could leave the scope: the standard scan runs instead.")
         enable_ai = False
 
     result_paths = run_audit(
@@ -133,6 +147,7 @@ def _run(args):
         openai_api_key=openai_api_key,
         openai_model=openai_model,
         ai_report_language=ai_report_language,
+        scope=scope,
     )
 
     log.info("")
