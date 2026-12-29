@@ -10,7 +10,9 @@ from core.proc import run_tool
 log = logging.getLogger("recon-audit")
 
 NUCLEI_BIN = shutil.which("nuclei") or "C:/Tools/bin/nuclei.exe"
-NUCLEI_TIMEOUT = int(os.environ.get("NUCLEI_TIMEOUT", 900))
+# For the whole step, whatever its size. Without it, see time_for()
+NUCLEI_TIMEOUT = int(os.environ.get("NUCLEI_TIMEOUT") or 0)
+MAX_TIMEOUT = 3 * 3600
 # Each one takes about 1 GB of memory, and a network scan analyses many hosts together
 _running = threading.Semaphore(2)
 
@@ -33,15 +35,24 @@ def limits_of(scope) -> list:
     return limits
 
 
+def time_for(count: int, limits=()) -> int:
+    """
+    Seconds for a number of addresses. Each one gets about 22,000 requests: 6 minutes at full speed, and 15 at least
+    with the limit of 30 per second. Slow sites take longer, and the general checks run last: stopping early loses them.
+    """
+    each = 45 * 60 if "-rate-limit" in limits else 15 * 60
+    return min(max(count, 1) * each, MAX_TIMEOUT)
+
+
 def run_nuclei(targets, output_dir=None, target_name=None, severity=None, problem=None, timeout=None, limits=()):
     """
     problem(reason) is called when nuclei failed or was stopped before the end.
     limits: more arguments, see limits_of().
     """
     problem = problem or (lambda reason: None)
-    timeout = timeout or NUCLEI_TIMEOUT
     if isinstance(targets, list):
         targets = "\n".join(targets)
+    timeout = timeout or NUCLEI_TIMEOUT or time_for(len(targets.split()), limits)
 
     # -jsonl replaced -json in nuclei 3
     cmd = [NUCLEI_BIN, "-jsonl", "-silent", "-omit-raw", "-omit-template", *limits]
