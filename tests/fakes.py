@@ -40,7 +40,7 @@ def install(patch):
         "probe_base": {"status": 200, "headers": {"Server": "Apache"}, "html_snippet": ""},
         "tls_audit": {},
         "get_seed_urls": {},
-        "crawl_site": [],
+        "crawl_site": {"pages": [], "files": [], "not_visited": []},
         "run_cloud_bucket_detection": [],
         "run_param_discovery": [],
         "run_dir_bruteforce": [],

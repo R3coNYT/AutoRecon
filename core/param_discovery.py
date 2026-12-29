@@ -6,9 +6,10 @@ Falls back gracefully if arjun is not installed.
 import json
 import logging
 import shutil
-import subprocess
 import tempfile
 from pathlib import Path
+
+from core.proc import run_tool
 
 log = logging.getLogger("recon-audit")
 
@@ -17,10 +18,9 @@ def _arjun_available() -> bool:
     return shutil.which("arjun") is not None
 
 
-def run_param_discovery(urls: list[str], output_dir: Path | None = None,
-                        timeout: int = 120) -> list[dict]:
+def run_param_discovery(urls: list[str], timeout: int = 120, problem=None) -> list[dict]:
     """
-    Run arjun against each URL.
+    Run arjun against each URL. problem(reason) is called when a URL could not be checked.
 
     Returns list of findings:
     [
@@ -31,70 +31,40 @@ def run_param_discovery(urls: list[str], output_dir: Path | None = None,
       }
     ]
     """
+    problem = problem or (lambda reason: None)
     if not _arjun_available():
         log.debug("arjun not found — skipping parameter discovery")
         return []
 
-    if not urls:
-        return []
-
     findings = []
-
     with tempfile.TemporaryDirectory() as tmp:
-        for url in urls:
-            safe_name = url.replace("://", "_").replace("/", "_").replace(":", "_")[:80]
-            out_file = Path(tmp) / f"arjun_{safe_name}.json"
-
-            cmd = [
-                "arjun",
-                "-u", url,
-                "--stable",
-                "-oJ", str(out_file),
-                "-t", "5",           # threads
-                "-d", "2",           # delay between requests (seconds)
-                "-q",                # quiet
-            ]
-
+        for number, url in enumerate(urls):
+            out_file = Path(tmp) / f"{number}.json"
+            # Without --stable, whose pauses never let arjun finish in time
+            cmd = [shutil.which("arjun"), "-u", url, "-oJ", str(out_file), "-t", "5", "-q"]
             try:
-                subprocess.run(
-                    cmd,
-                    timeout=timeout,
-                    capture_output=True,
-                    text=True,
-                )
-            except subprocess.TimeoutExpired:
-                log.warning("arjun timed out on %s", url)
-                continue
-            except Exception as e:
+                result = run_tool(cmd, timeout)
+            except OSError as e:
                 log.warning("arjun error on %s: %s", url, e)
+                problem(f"arjun could not start: {e}")
+                return findings
+            if result.timed_out:
+                log.warning("arjun timed out on %s", url)
+                problem(f"Stopped after {timeout} s on {url}")
                 continue
-
-            if out_file.exists():
+            if out_file.exists():  # only written when something was found
                 try:
-                    data = json.loads(out_file.read_text(encoding="utf-8"))
-                    # arjun output format: list of {url, params} or {url: {GET: [], POST: []}}
-                    if isinstance(data, list):
-                        for entry in data:
-                            params = entry.get("params") or []
-                            if params:
-                                findings.append({
-                                    "url": entry.get("url", url),
-                                    "method": entry.get("method", "GET"),
-                                    "parameters": params,
-                                })
-                    elif isinstance(data, dict):
-                        for method in ("GET", "POST"):
-                            params = data.get(method, [])
-                            if params:
-                                findings.append({
-                                    "url": url,
-                                    "method": method,
-                                    "parameters": params,
-                                })
-                    if findings:
-                        log.info("arjun found params on %s: %s",
-                                 url, [f.get("parameters") for f in findings if f.get("url") == url])
-                except Exception as e:
+                    found = _parse(json.loads(out_file.read_text(encoding="utf-8")))
+                except (ValueError, AttributeError) as e:
                     log.warning("arjun output parse error for %s: %s", url, e)
-
+                    problem(f"The answer of arjun for {url} could not be read")
+                    continue
+                findings += found
+                log.info("arjun found params on %s: %s", url, [f["parameters"] for f in found])
     return findings
+
+
+def _parse(data: dict) -> list[dict]:
+    """arjun writes {url: {"method": "GET", "params": [...], "headers": {...}}}."""
+    return [{"url": url, "method": entry.get("method", "GET"), "parameters": entry["params"]}
+            for url, entry in data.items() if entry.get("params")]

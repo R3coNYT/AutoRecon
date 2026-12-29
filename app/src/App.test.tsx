@@ -37,6 +37,31 @@ it.each([
   expect(screen.getByText("No open port was found.")).toBeTruthy();
 });
 
+it("lists every page found, filters them, and opens a screenshot", async () => {
+  const pages = Array.from({ length: 250 }, (_, i) => ({ url: `http://t.example/p${i}`, status: i === 99 ? 404 : 200 }));
+  const shot = { url: "http://t.example/", screenshot_path: "screenshots/a.jpeg" };
+  const openItem = vi.fn(async () => {});
+  render(
+    <BackendContext value={{ openItem } as unknown as Backend}>
+      <ReportView report={report({ a: { pages, screenshots: [shot] } })} onBack={() => {}} onAgain={() => {}} />
+    </BackendContext>,
+  );
+  fireEvent.click(screen.getByRole("tab", { name: /^Web ?250$/ }));
+  expect(screen.queryByText("http://t.example/p99")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Show all 250 pages" }));
+  expect(screen.getByText("http://t.example/p99")).toBeTruthy();
+  fireEvent.change(screen.getByRole("searchbox"), { target: { value: "404" } });
+  expect(screen.getAllByText(/^http:\/\/t\.example\/p/).map((cell) => cell.textContent)).toEqual(["http://t.example/p99"]);
+  fireEvent.click(screen.getByRole("button", { name: "Open image" }));
+  expect(openItem).toHaveBeenCalledWith("c/t.example", "screenshots/a.jpeg");
+});
+
+it("says which checks did not run", () => {
+  show({ a: { checks: [{ name: "Nuclei", state: "skipped", reason: "nuclei is not installed" }, { name: "Nmap", state: "done" }] } });
+  expect(screen.getByText("nuclei is not installed")).toBeTruthy();
+  expect(screen.queryByText("Nmap")).toBeNull();
+});
+
 it("opens on the host most at risk", () => {
   show({ a: {}, b: { risk: { score: 80, level: "HIGH" } }, c: { risk: { score: 10, level: "LOW" } } });
   expect(screen.getByRole("button", { current: true }).textContent).toContain("b");
@@ -316,6 +341,15 @@ it("opens files and shows why one could not be opened", async () => {
   expect(openItem.mock.calls).toEqual([["c/t.example", "report.pdf"], ["c/t.example", undefined]]);
   await click(/nmap\/a\.txt/);
   expect(screen.getByRole("alert").textContent).toBe("Gone");
+});
+
+it("shows the logo and the signature of the reports", async () => {
+  const picture = "data:image/png;base64,AAAA";
+  const settings = { ...mock.settings, images: { logo: picture, sign: true } };
+  await openApp({ backend: { readSettings: async () => settings } });
+  await click("Settings");
+  expect(screen.getByAltText("Current logo").getAttribute("src")).toBe(picture);
+  expect(screen.getByText("Added, but it cannot be shown")).toBeTruthy();
 });
 
 it("asks before closing during a scan", async () => {

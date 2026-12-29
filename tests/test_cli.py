@@ -105,7 +105,7 @@ def test_domain_report(offline, tmp_path):
     assert list(report["subdomains"]) == ["example.com", "www.example.com"]
     host = report["subdomains"]["example.com"]
     assert [p["port"] for p in host["nmap_structured"]["open_ports"]] == [22, 80]
-    assert len(host) == 35
+    assert len(host) == 39
     assert sorted(p.name for p in (tmp_path / "nmap").iterdir()) == [
         "nmap_example.com.json", "nmap_example.com.txt", "nmap_example.com.xml",
         "nmap_www.example.com.json", "nmap_www.example.com.txt", "nmap_www.example.com.xml"]

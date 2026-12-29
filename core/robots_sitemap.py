@@ -2,6 +2,7 @@
 Parse robots.txt and sitemap.xml to discover hidden paths and seed the crawler.
 """
 
+import html
 import re
 import logging
 import requests
@@ -53,10 +54,12 @@ def parse_robots(base_url: str, timeout: int = 8) -> dict:
     }
 
 
-def parse_sitemap(base_url: str, timeout: int = 8) -> list:
-    """Fetch /sitemap.xml and extract all URLs. Follows sitemap index entries."""
-    url = urljoin(base_url, "/sitemap.xml")
-    content = _fetch(url, timeout)
+def parse_sitemap(base_url: str, timeout: int = 8, declared: list = ()) -> list:
+    """Fetch /sitemap.xml and those declared in robots.txt, and extract all URLs. Follows sitemap index entries."""
+    host = urlparse(base_url).hostname
+    same_host = [url for url in declared if urlparse(url).hostname == host]
+    content = "".join(_fetch(url, timeout) for url in
+                      dict.fromkeys([urljoin(base_url, "/sitemap.xml"), *same_host[:5]]))
     if not content:
         return []
 
@@ -72,9 +75,9 @@ def parse_sitemap(base_url: str, timeout: int = 8) -> list:
 
     urls = []
     for m in re.finditer(r"<loc>\s*(https?://[^\s<]+)\s*</loc>", content, re.IGNORECASE):
-        urls.append(m.group(1).strip())
+        urls.append(html.unescape(m.group(1).strip()))
 
-    return urls[:300]
+    return [url for url in dict.fromkeys(urls) if url not in sub_sitemaps][:300]
 
 
 def get_seed_urls(base_url: str, timeout: int = 8) -> dict:
@@ -83,13 +86,14 @@ def get_seed_urls(base_url: str, timeout: int = 8) -> dict:
     and sitemap.xml to supplement the crawler.
     """
     robots = parse_robots(base_url, timeout)
-    sitemap_urls = parse_sitemap(base_url, timeout)
+    sitemap_urls = parse_sitemap(base_url, timeout, robots["sitemaps"])
 
     parsed = urlparse(base_url)
     origin = f"{parsed.scheme}://{parsed.netloc}"
-    disallowed_urls = [urljoin(origin, p) for p in robots.get("disallowed", [])]
+    # A path with a wildcard is a rule, not an address
+    disallowed_urls = [urljoin(origin, p) for p in robots.get("disallowed", []) if not re.search(r"[*$]", p)]
 
-    seed = list(set(sitemap_urls + disallowed_urls))[:150]
+    seed = list(dict.fromkeys(disallowed_urls + sitemap_urls))[:150]
     return {
         "robots": robots,
         "sitemap_urls": sitemap_urls,

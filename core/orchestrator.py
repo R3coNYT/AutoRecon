@@ -8,7 +8,7 @@ from core import events
 from core.subdomains import run_sublist3r
 from core.nmap_scan import nmap_service_scan, infer_scheme_from_nmap
 from core.http_probe import probe_base
-from core.crawler import crawl_site
+from core.crawler import crawl_site, normalize
 from core.cms_detect import detect_cms
 from core.waf_detect import detect_waf
 from core.tls_audit import tls_audit
@@ -19,9 +19,9 @@ from core.ip_enrich import resolve_domain_to_ips, reverse_dns, resolve_hostname,
 from core.nmap_parse import parse_nmap_text
 from core.risk_score import compute_risk_score
 from core.version_matcher import is_version_affected
-from core.utils_timer import step_timer
+from core.utils_timer import checks, step_timer
 from core.host_discovery import discover_hosts
-from core.nmap_xml_parser import parse_nmap_xml
+from core.nmap_xml_parser import add_xml_details, parse_nmap_xml
 from core.masscan_scan import run_masscan
 from core.httpx_probe import run_httpx
 from core.nuclei_scan import run_nuclei
@@ -72,7 +72,8 @@ def risk_badge(level, score):
 def _analyze_subdomain(sub: str, timeout: int, crawl_depth: int, max_pages: int, do_crawl: bool, use_nvd: bool, base_dir: Path, full_scan=False, do_xss=True, do_sqli=True, do_dir_bruteforce=True, do_dns_audit=True, do_service_checks=True, do_takeover=True, do_screenshot=True, do_shodan=True, do_cloud_buckets=True, do_param_discovery=True, do_theharvester=True, do_jwt=True, do_dom_xss=True, shodan_api_key=None, nmap_semaphore=None, nmap_timeout=None, nmap_timeout_full=None, nmap_mode="auto", nmap_custom_args=None):
     log.info("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
     with step_timer(f"Full analysis for {sub}"):
-        res = {"subdomain": sub}
+        res = {"subdomain": sub, "checks": []}
+        checks.set(res["checks"])
 
         resolved_ips = []
 
@@ -149,6 +150,7 @@ def _analyze_subdomain(sub: str, timeout: int, crawl_depth: int, max_pages: int,
         log.info("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
         with step_timer(f"Masscan scan {sub}", host=sub, step="Masscan"):
             masscan_results = run_masscan(sub)
+        res["masscan"] = masscan_results
 
         ports = []
         for ip in masscan_results:
@@ -183,6 +185,10 @@ def _analyze_subdomain(sub: str, timeout: int, crawl_depth: int, max_pages: int,
         res["nmap_raw"] = nmap_txt
         res["nmap_xml"] = xml_path
         res["nmap_structured"] = parse_nmap_text(nmap_txt)
+        try:
+            add_xml_details(res["nmap_structured"], xml_path)
+        except Exception as e:
+            log.debug("Nmap XML of %s not used: %s", sub, e)
         scheme = infer_scheme_from_nmap(nmap_txt)
         res["scheme"] = scheme
 
@@ -242,7 +248,7 @@ def _analyze_subdomain(sub: str, timeout: int, crawl_depth: int, max_pages: int,
 
         # Nuclei vulnerability scan
         log.info("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
-        with step_timer(f"Nuclei vulnerability scan on ({sub})", host=sub, step="Nuclei"):
+        with step_timer(f"Nuclei vulnerability scan on ({sub})", host=sub, step="Nuclei") as nuclei_step:
             targets = [r.get("url") for r in httpx_results if r.get("url")]
 
             nuclei_results = []
@@ -256,7 +262,8 @@ def _analyze_subdomain(sub: str, timeout: int, crawl_depth: int, max_pages: int,
                     nuclei_results = run_nuclei(
                         targets,
                         output_dir=nuclei_base_dir,
-                        target_name=safe_sub
+                        target_name=safe_sub,
+                        problem=nuclei_step.partial
                     )
 
                     res["nuclei"] = nuclei_results
@@ -312,9 +319,10 @@ def _analyze_subdomain(sub: str, timeout: int, crawl_depth: int, max_pages: int,
             log.info("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
             log.info("Detected WAF for %s: %s", sub, res["waf"])
 
-        # 5) TLS audit if https likely
-        if scheme == "https":
-            res["tls"] = tls_audit(sub, 443)
+        # 5) TLS audit of the first HTTPS service
+        https = [urlparse(r["url"]).port or 443 for r in httpx_results if str(r.get("url")).startswith("https://")]
+        if scheme == "https" or https:
+            res["tls"] = tls_audit(sub, 443 if scheme == "https" else https[0])
         else:
             res["tls"] = {}
 
@@ -351,8 +359,9 @@ def _analyze_subdomain(sub: str, timeout: int, crawl_depth: int, max_pages: int,
             if seed_urls:
                 log.info("robots.txt/sitemap seeded %d URLs on %s", len(seed_urls), sub)
 
-        # 6) Crawl pages — on all web ports found by httpx, seeded with robots/sitemap, seeded with robots/sitemap
+        # 6) Crawl pages — on all web ports found by httpx, seeded with robots/sitemap
         pages = []
+        res["web_files"], res["not_visited"] = [], []
         if do_crawl:
             crawl_targets = [
                 p.get("final_url") or p.get("_url")
@@ -363,16 +372,17 @@ def _analyze_subdomain(sub: str, timeout: int, crawl_depth: int, max_pages: int,
                 crawl_targets = [probe.get("final_url") or f"{scheme}://{sub}/"]
             log.info("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
             with step_timer(f"Crawling ({sub})", host=sub, step="Crawling"):
-                for crawl_url in crawl_targets:
+                in_sitemap = set(res["robots_sitemap"].get("sitemap_urls", []))
+                seeds = {url: "sitemap" if url in in_sitemap else "robots.txt" for url in seed_urls}
+                seen = set()
+                # The same site often answers on its default port with and without the number
+                for crawl_url in dict.fromkeys(map(normalize, crawl_targets)):
                     log.info("Crawling %s ...", crawl_url)
-                    sub_pages = crawl_site(crawl_url, depth=crawl_depth, max_pages=max_pages, timeout=timeout)
-                    pages.extend(sub_pages)
-                # Also crawl seed URLs from robots/sitemap not already covered
-                crawled_origins = {urlparse(p.get("url", "")).netloc for p in pages}
-                for seed_url in seed_urls[:20]:
-                    if urlparse(seed_url).netloc not in crawled_origins:
-                        sub_pages = crawl_site(seed_url, depth=1, max_pages=20, timeout=timeout)
-                        pages.extend(sub_pages)
+                    site = crawl_site(crawl_url, depth=crawl_depth, max_pages=max_pages, timeout=timeout,
+                                      seeds=seeds, seen=seen)
+                    pages.extend(site["pages"])
+                    res["web_files"].extend(site["files"])
+                    res["not_visited"].extend(site["not_visited"])
         res["pages"] = pages
 
         log.info("Crawl finished on %s - %d pages found",
@@ -477,8 +487,8 @@ def _analyze_subdomain(sub: str, timeout: int, crawl_depth: int, max_pages: int,
         if do_param_discovery and httpx_results:
             log.info("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
             param_urls = [r.get("url") for r in httpx_results[:5] if r.get("url")]
-            with step_timer(f"Param discovery ({sub})", host=sub, step="Param discovery"):
-                res["param_discovery"] = run_param_discovery(param_urls, timeout=120)
+            with step_timer(f"Param discovery ({sub})", host=sub, step="Param discovery") as param_step:
+                res["param_discovery"] = run_param_discovery(param_urls, timeout=120, problem=param_step.partial)
             if res["param_discovery"]:
                 log.info("Params discovered on %s → %d endpoints", sub, len(res["param_discovery"]))
 
@@ -501,8 +511,9 @@ def _analyze_subdomain(sub: str, timeout: int, crawl_depth: int, max_pages: int,
             for httpx_r in httpx_results[:5]:  # Limit to 5 endpoints
                 target_url = httpx_r.get("url", "")
                 if target_url:
-                    with step_timer(f"Dir bruteforce {target_url}", host=sub, step="Dir bruteforce"):
-                        hits = run_dir_bruteforce(target_url, output_dir=dirbust_dir, timeout=120)
+                    with step_timer(f"Dir bruteforce {target_url}", host=sub, step="Dir bruteforce") as dir_step:
+                        hits = run_dir_bruteforce(target_url, output_dir=dirbust_dir, timeout=120,
+                                                  problem=dir_step.partial)
                     all_dirbust.extend(hits)
             res["dir_bruteforce"] = all_dirbust
             if all_dirbust:
@@ -513,8 +524,8 @@ def _analyze_subdomain(sub: str, timeout: int, crawl_depth: int, max_pages: int,
         if do_screenshot and httpx_results:
             log.info("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
             screenshot_urls = [r.get("url") for r in httpx_results if r.get("url")]
-            with step_timer(f"Screenshots ({sub})", host=sub, step="Screenshots"):
-                res["screenshots"] = run_screenshots(screenshot_urls, base_dir / "screenshots")
+            with step_timer(f"Screenshots ({sub})", host=sub, step="Screenshots") as shot_step:
+                res["screenshots"] = run_screenshots(screenshot_urls, base_dir, safe_sub, problem=shot_step.partial)
             if res["screenshots"]:
                 log.info("Screenshots captured for %s → %d", sub, len(res["screenshots"]))
 
@@ -611,6 +622,8 @@ def _analyze_subdomain(sub: str, timeout: int, crawl_depth: int, max_pages: int,
                             cve["confirmed"] = False
                             filtered.append(cve)
 
+                    for cve in filtered:
+                        cve["service"] = query
                     res["cves"].extend(filtered)
 
         # === RISK SCORE ===
@@ -632,13 +645,22 @@ def _analyze_subdomain(sub: str, timeout: int, crawl_depth: int, max_pages: int,
 def _host_report(data: dict) -> dict:
     """The part of a host analysis that goes into report.json."""
     return {
+        "checks": data.get("checks", []),
         "scheme": data.get("scheme"),
         "resolved_ips": data.get("resolved_ips", []),
         "ip_enrichment": data.get("ip_enrichment", []),
         "tls": data.get("tls"),
         "cms": data.get("cms", []),
         "waf": data.get("waf", []),
+        "http": [
+            {"url": p.get("_url"), "final_url": p.get("final_url"), "status": p.get("status"),
+             # Cookies hold values that a report must not spread
+             "headers": {k: v for k, v in (p.get("headers") or {}).items() if k.lower() != "set-cookie"}}
+            for p in data.get("http_probes_all", []) if not p.get("error")
+        ],
         "pages": data.get("pages", []),
+        "web_files": data.get("web_files", []),
+        "not_visited": data.get("not_visited", []),
         "login_forms": data.get("login_forms", []),
         "xss_findings": data.get("xss_findings", []),
         "sqli_findings": data.get("sqli_findings", []),

@@ -1,5 +1,8 @@
 import type { NetworkMap, Plugin, Report, Settings, Tool } from "./types";
 
+export const logoSample =
+  "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='60'%3E%3Crect width='60' height='60' rx='10' fill='%23c0392b'/%3E%3Ctext x='72' y='38' font-family='sans-serif' font-size='24'%3ELogo%3C/text%3E%3C/svg%3E";
+
 /** Sample data for the browser (npm run dev): invented reports on reserved domains and addresses. */
 const files: Report["files"] = [
   { name: "report.pdf", size: 1887436 },
@@ -57,6 +60,27 @@ export const reports: Report[] = [
           { url: "https://acme.example/wp-login.php", title: "Log In", status_code: 200, webserver: "Apache/2.4.49" },
           { url: "http://acme.example", title: "301 Moved Permanently", status_code: 301, webserver: "Apache/2.4.49" },
         ],
+        pages: [
+          { url: "https://acme.example/", status: 200, title: "Acme <b>Industries</b>", found: "start" },
+          { url: "https://acme.example/contact", status: 200, title: "Contact", found: "link" },
+          { url: "https://acme.example/products?id=1", status: 200, title: "Products", found: "link" },
+          { url: "https://acme.example/careers", status: 200, title: "Careers", found: "sitemap" },
+        ],
+        web_files: [
+          { url: "https://acme.example/catalog.pdf", status: 200, type: "application/pdf", found: "link" },
+          { url: "https://acme.example/shop", status: 302, redirects_to: "https://shop.example/", found: "link" },
+        ],
+        not_visited: ["https://acme.example/news/2019"],
+        dir_bruteforce: [{ url: "https://acme.example/backup", status: 403 }],
+        robots_sitemap: { sitemap_urls: ["https://acme.example/careers"], disallowed_urls: ["https://acme.example/wp-admin/"] },
+        login_forms: [{ page: "https://acme.example/wp-login.php", action: "", method: "post" }],
+        screenshots: [{ url: "https://acme.example", screenshot_path: "screenshots/acme.example-443.png" }],
+        checks: [
+          { name: "Nmap", state: "done" },
+          { name: "Nuclei", state: "partial", reason: "Stopped after 15 min: the last checks did not run" },
+          { name: "Param discovery", state: "skipped", reason: "arjun is not installed" },
+        ],
+        theharvester: { emails: ["contact@acme.example"], subdomains: ["mail.acme.example", "old.acme.example"] },
         security_headers: {
           missing: [
             { header: "Content-Security-Policy", desc: "Limits what a page can load and run" },
@@ -167,7 +191,7 @@ export const settings: Settings = {
   model: "gpt-4o",
   language: "english",
   name: "Example Security",
-  images: { logo: true, sign: false },
+  images: { logo: logoSample, sign: false },
 };
 
 export const plugins: Plugin[] = [

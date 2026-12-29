@@ -1016,6 +1016,16 @@ td > .tag:first-child,
 .overview .notice {
   margin-bottom: 8px;
 }
+.section-head {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 8px;
+}
+.section-head h2 {
+  margin: 0;
+}
 .stack {
   display: grid;
   gap: 32px;
@@ -1096,6 +1106,15 @@ td > .tag:first-child,
   display: grid;
   grid-template-columns: 104px 1fr auto;
   align-items: center;
+}
+/* White like the page of the report: a signature is often black on a transparent background */
+.preview {
+  max-width: 200px;
+  max-height: 96px;
+  padding: 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
 }
 .engine {
   display: flex;
