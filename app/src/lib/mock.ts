@@ -1,4 +1,4 @@
-import type { NetworkMap, Plugin, Report, Scope, Settings, Tool } from "./types";
+import type { AiModel, AiProvider, NetworkMap, Plugin, Report, Scope, Settings, Tool } from "./types";
 
 export const scope: Scope = {
   targets: ["https://acme.example/shop", "https://acme.example/admin", "203.0.113.10"],
@@ -197,13 +197,25 @@ export const tools: Tool[] = [
   tool("sslscan", "AI scans", null, { aiOnly: true, source: "3 MB from github.com" }),
 ];
 
+export const models: Record<AiProvider, AiModel[]> = {
+  openai: ["gpt-5.5", "gpt-5", "gpt-4o"].map((id) => ({ id, name: id })),
+  claude: [
+    { id: "claude-opus-5-6", name: "Claude Opus 5.6" },
+    { id: "claude-sonnet-5-6", name: "Claude Sonnet 5.6" },
+    { id: "claude-haiku-5-5", name: "Claude Haiku 5.5" },
+  ],
+};
+
 export const settings: Settings = {
   nmapMode: "auto",
   nmapArgs: "",
   shodanKey: false,
   ai: false,
+  aiProvider: "openai",
   openaiKey: false,
-  model: "gpt-4o",
+  claudeKey: false,
+  openaiModel: "gpt-4o",
+  claudeModel: "claude-opus-5-6",
   language: "english",
   name: "Example Security",
   images: { logo: logoSample, sign: false },

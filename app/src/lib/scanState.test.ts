@@ -102,3 +102,9 @@ describe("when the engine is lost", () => {
     expect(scanReducer(done, lost)).toBe(done);
   });
 });
+
+it("shows the standard steps when the AI could not run the scan", () => {
+  const byAi = scanReducer(scanReducer(idleScan, requested), { type: "started", request, outputDir: "/tmp/x", ai: true });
+  expect(byAi.ai).toBe(true);
+  expect(scanReducer(byAi, step("Nmap", "running", 1)).ai).toBe(false);
+});

@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { App } from "./App";
 import { Crash } from "./components/Crash";
@@ -108,6 +108,7 @@ async function openApp(options: { engine?: Partial<EngineStatus>; listing?: List
     stopJob: vi.fn(async () => {}),
     readSettings: vi.fn(async () => ({ ...mock.settings, name: "" })),
     saveSettings: vi.fn(async () => mock.settings),
+    listModels: vi.fn(async (provider: "openai" | "claude") => mock.models[provider]),
     chooseImage: vi.fn(async () => null),
     listTools: vi.fn(async () => [installed("Nmap"), installed("masscan"), installed("httpx"), installed("nuclei")]),
     listPlugins: vi.fn(async () => mock.plugins),
@@ -421,7 +422,7 @@ it("keeps what was typed when settings cannot be saved", async () => {
 it("turns the AI scan on only once its risk was accepted", async () => {
   const { backend } = await openApp();
   await click("Settings");
-  fireEvent.click(screen.getByLabelText(/Let ChatGPT/));
+  fireEvent.click(screen.getByLabelText(/Let an AI/));
   expect(screen.getByRole("button", { name: "Save settings" }).hasAttribute("disabled")).toBe(true);
   await click("I understand, turn on");
   await click("Save settings");
@@ -436,10 +437,44 @@ it("starts from the port scan of the settings", async () => {
   expect(backend.startScan).toHaveBeenCalledWith(expect.objectContaining({ nmapMode: "custom", nmapArgs: "-sV" }));
 });
 
-it.each([[true, /ChatGPT will run/], [false, /no OpenAI key/]])("announces the AI scan (key: %s)", async (openaiKey, text) => {
-  await openApp({ backend: { readSettings: async () => ({ ...mock.settings, ai: true, openaiKey }) } });
+it("keeps a key and a model for each AI, and uses one of them", async () => {
+  const saved = { ...mock.settings, ai: true, openaiKey: true };
+  const saveSettings = vi.fn(async () => ({ ...saved, aiProvider: "claude" as const, claudeKey: true }));
+  const listModels = vi.fn(async (provider: "openai" | "claude") => {
+    if (provider === "openai") throw "OpenAI refuses this API key.";
+    return mock.models.claude;
+  });
+  const { backend } = await openApp({ backend: { readSettings: async () => saved, saveSettings, listModels } });
+  await click("Settings");
+  expect(screen.getByRole<HTMLInputElement>("radio", { name: /^ChatGPT/ }).checked).toBe(true);
+  expect(screen.getByText(/cannot be read. OpenAI refuses this API key/)).toBeTruthy();
+  expect(screen.getByLabelText(/^OpenAI API key/)).toBeTruthy();
+
+  fireEvent.click(screen.getByRole("radio", { name: /^Claude/ }));
+  expect(screen.getByText(/Needs a key/)).toBeTruthy();
+  type("Anthropic API key", "new-key");
+  expect(screen.getByText(/Results are sent to Anthropic/)).toBeTruthy();
+  fireEvent.click(within(screen.getByRole("group", { name: "Claude" })).getByRole("combobox"));
+  fireEvent.click(screen.getByRole("option", { name: "Claude Sonnet 5.6" }));
+  listModels.mockClear();
+  await click("Save settings");
+  expect(backend.saveSettings).toHaveBeenCalledWith({
+    aiProvider: "claude",
+    claudeKey: "new-key",
+    claudeModel: "claude-sonnet-5-6",
+  });
+  expect(listModels).toHaveBeenCalledWith("claude");
+});
+
+it.each([
+  [{ openaiKey: true }, /ChatGPT will run/, true],
+  [{ claudeKey: true }, /no OpenAI key/, false],
+  [{ aiProvider: "claude" as const, claudeKey: true }, /Claude will run/, true],
+  [{ aiProvider: "claude" as const, openaiKey: true }, /no Anthropic key/, false],
+])("announces the AI scan (%o)", async (settings, text, byAi) => {
+  await openApp({ backend: { readSettings: async () => ({ ...mock.settings, ai: true, ...settings }) } });
   expect(screen.getByText(text)).toBeTruthy();
-  expect(screen.queryByText("Crawl pages") === null).toBe(openaiKey);
+  expect(screen.queryByText("Crawl pages") === null).toBe(byAi);
 });
 
 it("announces the steps skipped for lack of a tool", async () => {
@@ -578,12 +613,13 @@ it("does not start a scan whose scope could not be saved", async () => {
   expect(backend.startScan).not.toHaveBeenCalled();
 });
 
-it("runs the standard scan when the target has a scope", async () => {
+it("lets the AI run on a scoped target, keeping to the scope", async () => {
   const listScopes = async () => [{ client: "acme", target: "acme.example", scope: mock.scope }];
   await openApp({ backend: { listScopes, readSettings: async () => ({ ...mock.settings, ai: true, openaiKey: true }) } });
   expect(screen.getByText(/ChatGPT will run/)).toBeTruthy();
   type("Target", "acme.example");
-  expect(screen.getByText(/ChatGPT could leave it/)).toBeTruthy();
+  expect(screen.getByText(/keep to the scope/)).toBeTruthy();
+  expect(screen.queryByText("Crawl pages")).toBeNull();
 });
 
 it("shows the scope of a report", () => {

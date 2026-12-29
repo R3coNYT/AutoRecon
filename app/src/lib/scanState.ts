@@ -36,7 +36,7 @@ export interface ScanState {
   status: ScanStatus;
   request: ScanRequest | null;
   outputDir: string;
-  /** ChatGPT runs this scan, without the standard steps */
+  /** An AI runs this scan, without the standard steps */
   ai: boolean;
   hosts: Host[];
   logs: LogLine[];
@@ -96,6 +96,8 @@ export function scanReducer(state: ScanState, event: EngineEvent): ScanState {
     case "step":
       return {
         ...state,
+        // The engine runs the standard steps when the AI could not
+        ai: false,
         elapsed,
         hosts: updateHost(state.hosts, event.host, (host) => {
           if (event.state === "running") {

@@ -1,6 +1,7 @@
 import argparse
 import os
 from pathlib import Path
+from core import ai_providers
 from core.orchestrator import run_audit
 from core.nmap_scan import resolve_nmap_mode_from_env
 from core.logger import setup_logging
@@ -65,9 +66,9 @@ def build_parser():
     return p
 
 def ai_enabled() -> bool:
-    """AI replaces the standard scan when it is on and has a key."""
+    """AI replaces the standard scan when it is on and the active one has a key."""
     on = os.environ.get("ENABLE_AI", "false").strip().lower() in ("true", "1", "yes")
-    return on and bool(os.environ.get("OPENAI_API_KEY", "").strip())
+    return on and bool(ai_providers.key_of(ai_providers.active()))
 
 
 def main(cli_args=None):
@@ -92,8 +93,8 @@ def _run(args):
     # ── AI configuration (from .env / environment) ────────────────────────
     enable_ai_env = os.environ.get("ENABLE_AI", "false").strip().lower()
     enable_ai = enable_ai_env in ("true", "1", "yes")
-    openai_api_key = os.environ.get("OPENAI_API_KEY", "").strip() or None
-    openai_model = os.environ.get("OPENAI_MODEL", "gpt-4o").strip()
+    ai_provider = ai_providers.active()
+    ai_api_key = ai_providers.key_of(ai_provider)
     ai_report_language = os.environ.get("AI_REPORT_LANGUAGE", "english").strip() or "english"
 
     # ── Nmap configuration (from .env, --full flag overrides) ─────────────
@@ -101,14 +102,11 @@ def _run(args):
     if args.full:
         nmap_mode = "full"
 
-    if enable_ai and not openai_api_key:
+    if enable_ai and not ai_api_key:
         log.warning(
-            "ENABLE_AI=true but OPENAI_API_KEY is not set — AI mode disabled. "
-            "Add your key to the .env file."
+            "ENABLE_AI=true but %s is not set — AI mode disabled. "
+            "Add your key to the .env file.", ai_provider.key_env
         )
-        enable_ai = False
-    if enable_ai and scope:
-        log.warning("The AI scan chooses its own commands and could leave the scope: the standard scan runs instead.")
         enable_ai = False
 
     result_paths = run_audit(
@@ -144,8 +142,9 @@ def _run(args):
         nmap_custom_args=nmap_custom_args,
         output_dir=args.output_dir,
         enable_ai=enable_ai,
-        openai_api_key=openai_api_key,
-        openai_model=openai_model,
+        ai_provider=ai_provider.id,
+        ai_api_key=ai_api_key,
+        ai_model=ai_providers.model_of(ai_provider),
         ai_report_language=ai_report_language,
         scope=scope,
     )

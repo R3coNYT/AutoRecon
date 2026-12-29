@@ -71,7 +71,7 @@ pub struct Report {
     /// ISO date from the report, or milliseconds from the folder.
     pub generated_at: Value,
     pub partial: bool,
-    /// The scan was driven by ChatGPT: it has its own report instead of hosts.
+    /// The scan was driven by an AI: it has its own report instead of hosts.
     pub ai: bool,
     pub error: Option<String>,
     pub hosts: Map<String, Value>,

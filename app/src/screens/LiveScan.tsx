@@ -169,7 +169,7 @@ export function LiveScan(props: { scan: ScanState; onStop: () => void; onReport:
           {host ? (
             <Waterfall host={host} elapsed={scan.elapsed} />
           ) : (
-            <p className="empty">{scan.ai ? "ChatGPT runs this scan. Its commands are in the log." : !active ? "No step was run." : scan.outputDir ? "Looking for hosts…" : "Starting the engine…"}</p>
+            <p className="empty">{scan.ai ? "The AI runs this scan. Its commands are in the log." : !active ? "No step was run." : scan.outputDir ? "Looking for hosts…" : "Starting the engine…"}</p>
           )}
           <section className="logs" aria-label="Log">
             <div className="logs-bar">

@@ -4,7 +4,7 @@ import { Select } from "../components/Select";
 import { Field, Header, Notice } from "../components/ui";
 import { message, useBackend } from "../lib/backend";
 import { date, plural } from "../lib/format";
-import { CHECKS, defaultOptions } from "../lib/options";
+import { AI_PROVIDERS, CHECKS, defaultOptions } from "../lib/options";
 import { EMPTY_SCOPE, folderName, mainTarget, summary } from "../lib/scope";
 import type { EngineStatus, Listing, NmapMode, SavedScope, ScanRequest, Scope, Settings, Tool } from "../lib/types";
 import { validateNmapArgs, validateTarget } from "../lib/validate";
@@ -69,7 +69,8 @@ export function NewScan(props: {
   const scope =
     unsaved ?? scopes.find((item) => item.client === folderName(clientName) && item.target === target.trim())?.scope;
   const limits = scope && summary(scope);
-  const byAi = ai && !!props.settings?.openaiKey && !limits;
+  const provider = AI_PROVIDERS.find((item) => item.id === props.settings?.aiProvider) ?? AI_PROVIDERS[0];
+  const byAi = ai && !!props.settings?.[`${provider.id}Key`];
   // The engine leaves them out too
   const forbidden = (key: string) => !!scope?.rules.includes("fuzz") && (key === "dir_bruteforce" || key === "param_discovery");
   const wanted = CHECKS.flatMap((group) => group.options).filter((option) => options[option.key] && !forbidden(option.key));
@@ -134,10 +135,10 @@ export function NewScan(props: {
           }
         >
           {byAi
-            ? "ChatGPT will run this scan. It chooses the commands, so there is no check to select."
-            : limits
-              ? "This target has a scope. The standard scan will run, because ChatGPT could leave it."
-              : "The AI scan is on but has no OpenAI key. The standard scan will run."}
+            ? limits
+              ? `${provider.name} will run this scan and keep to the scope: it is told the scope and every command it runs is checked. It chooses the commands, so there is no check to select.`
+              : `${provider.name} will run this scan. It chooses the commands, so there is no check to select.`
+            : `The AI scan is on but has no ${provider.company} key. The standard scan will run.`}
         </Notice>
       )}
       <div className="scroll">

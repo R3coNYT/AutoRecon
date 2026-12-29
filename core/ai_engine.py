@@ -1,22 +1,27 @@
 """
-ai_engine.py — ChatGPT-driven autonomous recon engine for AutoRecon.
+ai_engine.py — AI-driven autonomous recon engine for AutoRecon (see ai_providers.py).
 
 Flow:
   1. Receive target + list of tools available on the machine.
-  2. Send to ChatGPT: mission brief + tools + target.
-  3. ChatGPT responds with a JSON action (command to run OR "complete").
+  2. Send to the AI: mission brief + tools + target.
+  3. The AI responds with a JSON action (command to run OR "complete").
   4. AutoRecon executes the command locally, captures output.
-  5. Output is sent back to ChatGPT for analysis.
-  6. Loop until ChatGPT signals completion or max iterations reached.
+  5. Output is sent back to the AI for analysis.
+  6. Loop until the AI signals completion or max iterations reached.
   7. Final report (findings, interpretations, remediations) + list of
      suggested tools that are NOT installed but would help.
 """
 
 import json
 import logging
+import os
 import subprocess
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
+
+from core.ai_providers import Provider, start_chat
+from core.proc import run_tool
+from core.scope import RULES, Scope
 
 log = logging.getLogger("recon-audit")
 
@@ -80,32 +85,31 @@ Rules:
   available-tools list.
 """
 
+if os.name == "nt":
+    _SHELL = ["powershell", "-NoProfile", "-NonInteractive", "-Command"]
+    _SHELL_SETUP = "$ProgressPreference='SilentlyContinue'; [Console]::OutputEncoding=[Text.Encoding]::UTF8; "
+    _SYSTEM_PROMPT += (
+        "\nThis machine runs Windows. Commands run in Windows PowerShell 5.1, not in bash: use its syntax, "
+        "`Select-Object -First 200` instead of `head`, `;` instead of `&&`, and `curl.exe` instead of `curl`.\n")
+else:
+    _SHELL, _SHELL_SETUP = ["/bin/bash", "-c"], ""
+
 
 def _run_command(command: str, timeout: int = 180) -> Tuple[str, int]:
     """
-    Execute a shell command via /bin/bash and return (output, returncode).
+    Execute a command in bash, or PowerShell on Windows, and return (output, returncode).
     stdout and stderr are merged.  Output is truncated if too large.
     """
     try:
-        result = subprocess.run(
-            command,
-            shell=True,
-            capture_output=True,
-            text=True,
-            timeout=timeout,
-            executable="/bin/bash",
-        )
-        output = (result.stdout or "") + (result.stderr or "")
-        if len(output) > _MAX_OUTPUT_CHARS:
-            output = (
-                output[:_MAX_OUTPUT_CHARS]
-                + f"\n[... output truncated at {_MAX_OUTPUT_CHARS} chars ...]"
-            )
-        return output.strip(), result.returncode
-    except subprocess.TimeoutExpired:
-        return f"[TIMEOUT] Command exceeded {timeout}s and was killed.", -1
-    except Exception as exc:  # noqa: BLE001
+        result = run_tool([*_SHELL, _SHELL_SETUP + command], timeout)
+    except OSError as exc:
         return f"[ERROR] Could not execute command: {exc}", -1
+    output = result.stdout + result.stderr
+    if len(output) > _MAX_OUTPUT_CHARS:
+        output = output[:_MAX_OUTPUT_CHARS] + f"\n[... output truncated at {_MAX_OUTPUT_CHARS} chars ...]"
+    if result.timed_out:
+        return f"{output}\n[TIMEOUT] Command exceeded {timeout}s and was killed.".strip(), -1
+    return output.strip(), result.code
 
 
 def _convert_md_to_pdf(md_path: Path, pdf_path: Path) -> None:
@@ -202,36 +206,63 @@ def _convert_md_to_pdf(md_path: Path, pdf_path: Path) -> None:
     )
 
 
+
+def _scope_brief(scope) -> str:
+    """The scope for the AI: what it may test, what it must avoid, the forbidden rules and the accounts to use."""
+    if not getattr(scope, "defined", False):
+        return ""
+    data = scope.data
+    lines = [
+        "════════════════ SCOPE — MANDATORY ════════════════",
+        "You are authorized to test ONLY what this scope allows. Every command you issue is checked and is REFUSED "
+        "when it names a host out of scope, a host that is not a target, or a forbidden technique. When a command is "
+        "refused, read the reason and choose another one that stays within the scope.",
+    ]
+    if data["targets"]:
+        lines.append("TARGETS — test only these hosts and pages:")
+        lines += [f"  - {item}" for item in data["targets"]]
+    if data["outOfScope"]:
+        lines.append("OUT OF SCOPE — never contact these, not even through a redirect:")
+        lines += [f"  - {item}" for item in data["outOfScope"]]
+    forbidden = data["forbidden"] or [RULES[rule][0] for rule in data["rules"]]
+    if forbidden:
+        lines.append("FORBIDDEN — do not do any of this:")
+        lines += [f"  - {item}" for item in forbidden]
+    if data["technologies"]:
+        lines.append("KNOWN TECHNOLOGIES: " + ", ".join(data["technologies"]))
+    if data["credentials"]:
+        lines.append("CREDENTIALS — sign in with these to test what is behind the login:")
+        lines += [f"  - {c['url']}  login: {c['login']}  password: {c['password']}" for c in data["credentials"]]
+    return "\n".join(lines) + "\n\n"
+
+
 class AIEngine:
     """
-    Stateful engine that drives a full security scan via the OpenAI chat API.
+    Stateful engine that drives a full security scan with an AI.
 
     Usage::
 
-        engine = AIEngine(api_key="sk-...", model="gpt-4o")
+        engine = AIEngine(PROVIDERS["claude"], api_key="...", model="claude-opus-5-6")
         result = engine.run(target="192.168.1.1", available_tools={...}, base_dir=Path("results/..."))
     """
 
     def __init__(
         self,
+        provider: Provider,
         api_key: str,
-        model: str = "gpt-4o",
+        model: str,
         max_iterations: int = 40,
         command_timeout: int = 180,
+        scope: "Scope | None" = None,
     ) -> None:
-        try:
-            from openai import OpenAI  # lazy import — optional dependency
-        except ImportError as exc:
-            raise ImportError(
-                "The 'openai' package is required for AI mode. "
-                "Install it with: pip install openai"
-            ) from exc
-
-        self._client = OpenAI(api_key=api_key)
+        self._chat_with_ai = start_chat(provider, api_key, model, _SYSTEM_PROMPT)
+        self.provider = provider
         self.model = model
         self.max_iterations = max_iterations
         self.command_timeout = command_timeout
-        self._messages: List[Dict] = []
+        self.scope = scope or Scope()
+        # Passwords of the scope: given to the AI, hidden in the files the scan leaves on disk
+        self._secrets = [c["password"] for c in self.scope.data["credentials"] if len(c["password"]) >= 5]
         self._suggested_tools: List[Dict] = []
 
     # ──────────────────────────────────────────────────────────────────────
@@ -239,22 +270,14 @@ class AIEngine:
     # ──────────────────────────────────────────────────────────────────────
 
     def _chat(self, user_content: str) -> Dict:
-        """Append a user turn, call the API, append the assistant reply."""
-        self._messages.append({"role": "user", "content": user_content})
-        response = self._client.chat.completions.create(
-            model=self.model,
-            messages=[
-                {"role": "system", "content": _SYSTEM_PROMPT},
-                *self._messages,
-            ],
-            response_format={"type": "json_object"},
-            temperature=0.15,
-        )
-        raw = response.choices[0].message.content or "{}"
-        self._messages.append({"role": "assistant", "content": raw})
+        """One turn of the conversation, which the provider remembers."""
+        raw = self._chat_with_ai.ask(user_content)
         try:
-            return json.loads(raw)
-        except json.JSONDecodeError:
+            answer = json.loads(raw)
+            if not isinstance(answer, dict):
+                raise ValueError("not an object")
+            return answer
+        except ValueError:
             log.warning("[AI] Could not parse JSON response; treating as analysis text.")
             return {
                 "status": "running",
@@ -264,6 +287,12 @@ class AIEngine:
                 "suggested_tools": [],
                 "final_report": None,
             }
+
+    def _hide(self, text: str) -> str:
+        """Replace the scope passwords with ***, for what the scan writes to disk."""
+        for secret in self._secrets:
+            text = text.replace(secret, "***")
+        return text
 
     def _merge_suggested_tools(self, new_items: Optional[List[Dict]]) -> None:
         """Accumulate suggested tools, deduplicating by name."""
@@ -327,6 +356,7 @@ class AIEngine:
             f"TARGET: {target}\n\n"
             f"{scope_note}\n"
             f"{network_note}\n"
+            f"{_scope_brief(self.scope)}"
             f"TOOLS AVAILABLE ON THIS MACHINE:\n{tools_str}\n\n"
             f"REPORT LANGUAGE: {lang}\n"
             f"The final_report field MUST be written entirely in {lang}. "
@@ -345,7 +375,7 @@ class AIEngine:
 
         log.info("[AI] ══════════════════════════════════════════════")
         log.info("[AI]  Starting AI-driven scan  |  target: %s", target)
-        log.info("[AI]  Model: %s  |  Max iterations: %d", self.model, self.max_iterations)
+        log.info("[AI]  Model: %s (%s)  |  Max iterations: %d", self.model, self.provider.company, self.max_iterations)
         log.info("[AI] ══════════════════════════════════════════════")
 
         response = self._chat(initial_prompt)
@@ -386,15 +416,22 @@ class AIEngine:
                 log.info("[AI] Scan marked complete after %d iteration(s).", iteration)
                 break
 
-            # ── Execute command ───────────────────────────────────────────
-            log.info("[AI] Executing command …")
-            output, rc = _run_command(command, timeout=self.command_timeout)
+            # ── Execute command, within the scope ─────────────────────────
+            blocked = self.scope.command_problem(command)
+            if blocked:
+                log.warning("[AI] Command REFUSED (%s): %s", blocked, command)
+                output = (f"[REFUSED] This command was not run: {blocked}. "
+                          "Stay within the scope and choose another command.")
+                rc = -1
+            else:
+                log.info("[AI] Executing command …")
+                output, rc = _run_command(command, timeout=self.command_timeout)
             log.info("[AI] Exit code: %d | Output: %d chars", rc, len(output))
 
             # Persist command output to disk
             step_file = ai_dir / f"step_{iteration:03d}.txt"
             step_file.write_text(
-                f"COMMAND : {command}\nEXIT CODE: {rc}\n\nOUTPUT:\n{output}",
+                self._hide(f"COMMAND : {command}\nEXIT CODE: {rc}\n\nOUTPUT:\n{output}"),
                 encoding="utf-8",
             )
 
@@ -436,14 +473,14 @@ class AIEngine:
         # ── Persist artefacts ─────────────────────────────────────────────
         conv_path = ai_dir / "conversation.json"
         conv_path.write_text(
-            json.dumps(conversation_log, indent=2, ensure_ascii=False),
+            self._hide(json.dumps(conversation_log, indent=2, ensure_ascii=False)),
             encoding="utf-8",
         )
         log.info("[AI] Conversation log saved → %s", conv_path)
 
         if final_report:
             report_path = ai_dir / "ai_report.md"
-            report_path.write_text(final_report, encoding="utf-8")
+            report_path.write_text(self._hide(final_report), encoding="utf-8")
             log.info("[AI] Final report saved → %s", report_path)
             # Convert to PDF
             pdf_path = ai_dir / "ai_report.pdf"

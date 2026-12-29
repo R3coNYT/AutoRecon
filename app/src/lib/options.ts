@@ -1,4 +1,10 @@
-import type { NmapMode } from "./types";
+import type { AiProvider, NmapMode } from "./types";
+
+/** Same order and names as core/ai_providers.py */
+export const AI_PROVIDERS: { id: AiProvider; name: string; company: string }[] = [
+  { id: "openai", name: "ChatGPT", company: "OpenAI" },
+  { id: "claude", name: "Claude", company: "Anthropic" },
+];
 
 export const NMAP_MODES: { value: NmapMode; label: string; description: string }[] = [
   { value: "auto", label: "Auto", description: "Ports found by masscan, or every port if it finds none" },

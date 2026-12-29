@@ -92,13 +92,15 @@ export function createSampleBackend(): Backend {
       sendJob({ type: "finished", state: "cancelled" });
     },
     readSettings: async () => settings,
-    saveSettings: async ({ shodanKey, openaiKey, ...changes }) =>
+    saveSettings: async ({ shodanKey, openaiKey, claudeKey, ...changes }) =>
       (settings = {
         ...settings,
         ...changes,
         shodanKey: shodanKey === undefined ? settings.shodanKey : !!shodanKey,
         openaiKey: openaiKey === undefined ? settings.openaiKey : !!openaiKey,
+        claudeKey: claudeKey === undefined ? settings.claudeKey : !!claudeKey,
       }),
+    listModels: async (provider) => mock.models[provider],
     chooseImage: async (kind) => (settings = { ...settings, images: { ...settings.images, [kind]: mock.logoSample } }),
     listTools: async () => tools,
     listPlugins: async () => mock.plugins,

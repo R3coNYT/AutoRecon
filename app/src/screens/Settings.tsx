@@ -1,9 +1,10 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { NmapModePicker } from "../components/NmapModePicker";
 import { Select } from "../components/Select";
 import { Field, Header, Notice } from "../components/ui";
 import { message, useBackend } from "../lib/backend";
-import type { ImageKind, Settings, SettingsChanges } from "../lib/types";
+import { AI_PROVIDERS } from "../lib/options";
+import type { AiModel, AiProvider, ImageKind, Settings, SettingsChanges } from "../lib/types";
 import { validateNmapArgs } from "../lib/validate";
 
 const LANGUAGES = ["English", "French", "Spanish", "German", "Italian", "Portuguese"];
@@ -66,11 +67,51 @@ function Secret(props: {
   );
 }
 
+/** The models that the saved key can use. The usual ones, and why, when they cannot be read. */
+function ModelField(props: {
+  id: AiProvider;
+  value: string;
+  /** Read again after each save: the key may be another one */
+  settings: Settings;
+  onChange: (model: string) => void;
+}) {
+  const backend = useBackend();
+  const { id, settings } = props;
+  const [models, setModels] = useState<AiModel[] | null>(null);
+  const [failure, setFailure] = useState<string | null>(null);
+  useEffect(() => {
+    let current = true;
+    setFailure(null);
+    backend.listModels(id).then(
+      (found) => current && setModels(found),
+      (error) => current && setFailure(message(error)),
+    );
+    return () => {
+      current = false;
+    };
+  }, [backend, id, settings]);
+
+  const saved = settings[`${id}Model`];
+  const options = (models ?? []).map(({ id: value, name }) => ({ value, label: name }));
+  for (const value of new Set([saved, props.value]))
+    if (!options.some((option) => option.value === value)) options.unshift({ value, label: value });
+  const hint = failure
+    ? `The list of models cannot be read. ${failure}`
+    : !models
+      ? "Reading the list of models…"
+      : !settings[`${id}Key`] && "Save a key to see every model that it can use.";
+  return (
+    <Field label="Model" htmlFor={`${id}-model`} hint={hint}>
+      <Select id={`${id}-model`} value={props.value} options={options} onChange={props.onChange} />
+    </Field>
+  );
+}
+
 /** Changes that would change something. */
 function pending(settings: Settings, changes: SettingsChanges): SettingsChanges {
   return Object.fromEntries(
     Object.entries(changes).filter(([key, value]) =>
-      key === "shodanKey" || key === "openaiKey"
+      key === "shodanKey" || key === "openaiKey" || key === "claudeKey"
         ? value !== undefined && !(value === "" && !settings[key])
         : value !== settings[key as keyof Settings],
     ),
@@ -92,7 +133,6 @@ export function SettingsScreen(props: { settings: Settings; onSaved: (settings: 
   if (form.nmapMode !== "custom") delete todo.nmapArgs;
   const dirty = Object.keys(todo).length > 0;
   const invalid = form.nmapMode === "custom" && !!validateNmapArgs(form.nmapArgs);
-  const hasOpenaiKey = changes.openaiKey === undefined ? settings.openaiKey : !!changes.openaiKey;
 
   const run = async (work: () => Promise<Settings | null>) => {
     setFailure(null);
@@ -149,7 +189,7 @@ export function SettingsScreen(props: { settings: Settings; onSaved: (settings: 
                   if (!e.target.checked) set({ ai: false });
                 }}
               />
-              <span>Let ChatGPT run the scan instead of the standard steps</span>
+              <span>Let an AI run the scan instead of the standard steps</span>
             </label>
             {confirmAi && !form.ai && (
               <Notice
@@ -167,41 +207,71 @@ export function SettingsScreen(props: { settings: Settings; onSaved: (settings: 
                   </button>
                 }
               >
-                ChatGPT chooses commands that run on this computer, and a scanned site can influence its choices. Scan
-                results are sent to OpenAI. Every command is shown during the scan.
+                The AI chooses commands that run on this computer, and a scanned site can influence its choices. Scan
+                results are sent to the company of the AI in use: OpenAI or Anthropic. Every command is shown during
+                the scan.
               </Notice>
             )}
             {form.ai && (
               <>
-                <Secret
-                  id="openai"
-                  label="OpenAI API key"
-                  hint={
-                    hasOpenaiKey ? "Stored on this computer only." : "Required. Without it, the standard scan runs."
-                  }
-                  saved={settings.openaiKey}
-                  value={changes.openaiKey}
-                  onChange={(openaiKey) => set({ openaiKey })}
-                />
-                <div className="pair">
-                  <Field label="Model" htmlFor="model">
-                    <input
-                      id="model"
-                      className="mono"
-                      value={form.model}
-                      spellCheck={false}
-                      onChange={(e) => set({ model: e.target.value })}
-                    />
-                  </Field>
-                  <Field label="Report language" htmlFor="language">
-                    <Select
-                      id="language"
-                      value={form.language}
-                      options={languages(settings.language)}
-                      onChange={(language) => set({ language })}
-                    />
-                  </Field>
-                </div>
+                <fieldset className="modes">
+                  <legend>AI in use</legend>
+                  <div className="mode-list">
+                    {AI_PROVIDERS.map(({ id, name, company }) => {
+                      const key = changes[`${id}Key`];
+                      const hasKey = key === undefined ? settings[`${id}Key`] : !!key;
+                      const used = form.aiProvider === id;
+                      return (
+                        <div key={id} className="provider">
+                          <label className="mode">
+                            <input
+                              type="radio"
+                              name="ai-provider"
+                              checked={used}
+                              onChange={() => set({ aiProvider: id })}
+                            />
+                            <span>
+                              <strong>{name}</strong>
+                              <small>
+                                {used
+                                  ? hasKey
+                                    ? `Used by AI scans. Results are sent to ${company}.`
+                                    : "Needs a key. Without it, the standard scan runs."
+                                  : hasKey
+                                    ? "Ready, not in use"
+                                    : "Not in use"}
+                              </small>
+                            </span>
+                          </label>
+                          <div className="provider-fields" role="group" aria-label={name}>
+                            <Secret
+                              id={id}
+                              label={`${company} API key`}
+                              hint="Stored on this computer only."
+                              saved={settings[`${id}Key`]}
+                              value={key}
+                              onChange={(value) => set({ [`${id}Key`]: value })}
+                            />
+                            <ModelField
+                              id={id}
+                              value={form[`${id}Model`]}
+                              settings={settings}
+                              onChange={(model) => set({ [`${id}Model`]: model })}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </fieldset>
+                <Field label="Report language" htmlFor="language">
+                  <Select
+                    id="language"
+                    value={form.language}
+                    options={languages(settings.language)}
+                    onChange={(language) => set({ language })}
+                  />
+                </Field>
               </>
             )}
           </section>

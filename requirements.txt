@@ -29,8 +29,9 @@ playwright
 # Parameter discovery
 arjun
 
-# AI engine (optional — required only when ENABLE_AI=true)
+# AI engine (used only when ENABLE_AI=true)
 openai
+anthropic>=2.25
 
 # AI report PDF export
 weasyprint
