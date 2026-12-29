@@ -186,7 +186,8 @@ export function ScopeEditor(props: {
               </button>
               <p className="hint">
                 The scan signs in once, then visits the pages behind the login. It sends no form there and does not follow links
-                that sign out, delete or send. Passwords stay on this computer and never appear in a report.
+                that sign out, delete or send. Passwords never appear in a report. They stay on this computer, except when an
+                AI runs the scan: OpenAI or Anthropic then receives them.
               </p>
             </fieldset>
             {list("technologies", "Known technologies", "With an exact version, such as PostgreSQL 16.2, known vulnerabilities are looked up.",

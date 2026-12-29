@@ -4,7 +4,7 @@ export const scope: Scope = {
   targets: ["https://acme.example/shop", "https://acme.example/admin", "203.0.113.10"],
   credentials: [{ url: "https://acme.example/admin", login: "demo", password: "sample" }],
   technologies: ["Debian 13", "Caddy", "PostgreSQL 16.2"],
-  outOfScope: ["https://status.acme.example", "OVH"],
+  outOfScope: ["https://status.acme.example", "Example Hosting"],
   rules: ["dos", "load", "fuzz", "forms"],
   forbidden: ["DoS, load tests, mass fuzzing", "No order with someone else's email address"],
 };

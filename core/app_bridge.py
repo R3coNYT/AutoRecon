@@ -19,31 +19,14 @@ import time
 from pathlib import Path
 
 from core import app_jobs
+from core.checks import CHECKS
+from core.stop import StartedTools, kill_children
 
 ROOT = Path(__file__).resolve().parent.parent
 RESULTS_DIR = ROOT / "results"
 
 NMAP_ENV = {"full": "FULL_NMAP_SCAN", "top200": "TOP_200_NMAP_SCAN", "custom": "CUSTOM_NMAP_SCAN"}
 SECRETS = ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "SHODAN_API_KEY")
-
-# Options of the app → switch of main.py that turns each one off
-SWITCHES = {
-    "crawl": "--no-crawl",
-    "xss": "--no-xss",
-    "sqli": "--no-sqli",
-    "dir_bruteforce": "--no-dir-bruteforce",
-    "dns": "--no-dns-audit",
-    "service_checks": "--no-service-checks",
-    "takeover": "--no-takeover",
-    "screenshot": "--no-screenshot",
-    "shodan": "--no-shodan",
-    "cloud_buckets": "--no-cloud-buckets",
-    "param_discovery": "--no-param-discovery",
-    "theharvester": "--no-theharvester",
-    "jwt": "--no-jwt",
-    "dom_xss": "--no-dom-xss",
-    "nvd": "--no-nvd",
-}
 
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 
@@ -86,7 +69,7 @@ def _cli_args(request: dict, output_dir: Path, scope_file: Path = None) -> list:
     args = ["-t", request["target"], "--threads", "16", "--crawl-depth", "2", "--max-pages", "150",
             "--output-dir", str(output_dir)]
     options = request["options"]
-    args += [switch for key, switch in SWITCHES.items() if not options.get(key, True)]
+    args += [check.switch for check in CHECKS if not options.get(check.key, True)]
     if options.get("pdf", True):
         args.append("--pdf")
     if scope_file:
@@ -222,29 +205,14 @@ def add_python_tools():
     os.environ["PATH"] = os.environ.get("PATH", "") + os.pathsep + str(Path(sys.executable).parent)
 
 
-class Stopped(RuntimeError):
-    pass
-
-
-class Stopper:
+class Stopper(StartedTools):
     """Ends the scan with every process it started."""
 
     def __init__(self, channel: Channel):
+        super().__init__()
         self.channel = channel
-        self.stopping = False
         self.output_dir = None
         self._ending = threading.Lock()
-        sys.addaudithook(self._guard)
-        if sys.platform == "linux":
-            # Adopt processes whose parent died, so that they are found below
-            import ctypes
-            ctypes.CDLL(None).prctl(36, 1, 0, 0, 0)  # PR_SET_CHILD_SUBREAPER
-
-    def _guard(self, event, _args):
-        # Scan threads keep going while their tools are being killed. They may neither start
-        # another tool nor record the host as analysed.
-        if self.stopping and event in ("subprocess.Popen", "os.system", "os.rename", "socket.connect"):
-            raise Stopped("The scan was stopped.")
 
     def watch(self):
         """Wait for a stop request, or for the app to close stdin."""
@@ -269,34 +237,6 @@ class Stopper:
             print(f"Cleanup failed: {e}", file=sys.stderr, flush=True)
         self.channel.finish(event)
         os._exit(0)
-
-
-def kill_children(timeout=6.0):
-    import psutil
-
-    me = psutil.Process()
-    deadline = time.monotonic() + timeout
-    clean = 0
-    # Look twice: a tool may have been starting during the first pass
-    while clean < 2 and time.monotonic() < deadline:
-        children = [c for c in me.children(recursive=True) if _name(c) != "conhost.exe"]
-        clean = 0 if children else clean + 1
-        for child in children:
-            try:
-                child.kill()
-            except psutil.Error:
-                pass
-        if children:
-            psutil.wait_procs(children, timeout=1)
-        else:
-            time.sleep(0.05)
-
-
-def _name(process) -> str:
-    try:
-        return process.name().lower()
-    except Exception:
-        return ""
 
 
 # ── Scan ──────────────────────────────────────────────────────────────────────

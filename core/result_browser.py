@@ -4,8 +4,10 @@ import questionary
 from pathlib import Path
 from rich.console import Console
 from core.banner import print_banner
+from core.report_text import print_summary
 
 console = Console()
+SUMMARY = "📊 Summary of the report"
 
 # =========================
 # PATHS CROSS OS
@@ -118,7 +120,8 @@ def navigate_directory(path):
             questionary.press_any_key_to_continue().ask()
             return
 
-        choices = []
+        report = path / "report.json"
+        choices = [SUMMARY] if report.exists() else []
 
         for item in items:
 
@@ -137,6 +140,12 @@ def navigate_directory(path):
 
         if selected is None or selected == "⬅ Back":
             return
+
+        if selected == SUMMARY:
+            if not print_summary(report, console):
+                console.print("[red]This report cannot be read.[/red]")
+            questionary.press_any_key_to_continue().ask()
+            continue
 
         selected_clean = selected.split(" ", 1)[1]
         selected_path = path / selected_clean

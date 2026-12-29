@@ -136,7 +136,9 @@ export function NewScan(props: {
         >
           {byAi
             ? limits
-              ? `${provider.name} will run this scan and keep to the scope: it is told the scope and every command it runs is checked. It chooses the commands, so there is no check to select.`
+              ? `${provider.name} will run this scan and keep to the scope: it is told the scope and every command it runs is checked. It chooses the commands, so there is no check to select.${
+                  scope?.credentials.length ? ` The accounts of the scope and their passwords are sent to ${provider.company}.` : ""
+                }`
               : `${provider.name} will run this scan. It chooses the commands, so there is no check to select.`
             : `The AI scan is on but has no ${provider.company} key. The standard scan will run.`}
         </Notice>

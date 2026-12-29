@@ -208,8 +208,8 @@ export function SettingsScreen(props: { settings: Settings; onSaved: (settings: 
                 }
               >
                 The AI chooses commands that run on this computer, and a scanned site can influence its choices. Scan
-                results are sent to the company of the AI in use: OpenAI or Anthropic. Every command is shown during
-                the scan.
+                results, and the scope with its passwords, are sent to the company of the AI in use: OpenAI or Anthropic.
+                Every command is shown during the scan.
               </Notice>
             )}
             {form.ai && (

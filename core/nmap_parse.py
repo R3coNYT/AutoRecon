@@ -18,7 +18,7 @@ def parse_nmap_text(nmap_text: str) -> Dict[str, Any]:
         return out
 
     # IP + rDNS
-    # Exemple: "Nmap scan report for flavien-marchand.fr (217.154.8.239)"
+    # Exemple: "Nmap scan report for www.example.com (203.0.113.10)"
     m = re.search(r"Nmap scan report for\s+(.+?)\s+\(([\d\.]+)\)", nmap_text)
     if m:
         out["rdns"] = m.group(1).strip()

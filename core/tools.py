@@ -252,6 +252,13 @@ def check_all() -> list:
         return list(pool.map(check, CATALOGUE))
 
 
+def missing(names) -> list:
+    """Those of these tools that are not there. Faster than check_all(): nothing is asked for its version."""
+    wanted = [tool for tool in CATALOGUE if tool.name in names]
+    with ThreadPoolExecutor(6) as pool:
+        return [tool.name for tool, path in zip(wanted, pool.map(_locate, wanted)) if not path]
+
+
 # Steps of a scan that find nothing without their tool
 STEP_TOOLS = {
     "theHarvester": "theHarvester", "Masscan": "masscan", "HTTPX": "httpx", "Nuclei": "nuclei",

@@ -618,7 +618,7 @@ it("lets the AI run on a scoped target, keeping to the scope", async () => {
   await openApp({ backend: { listScopes, readSettings: async () => ({ ...mock.settings, ai: true, openaiKey: true }) } });
   expect(screen.getByText(/ChatGPT will run/)).toBeTruthy();
   type("Target", "acme.example");
-  expect(screen.getByText(/keep to the scope/)).toBeTruthy();
+  expect(screen.getByText(/keep to the scope.*passwords are sent to OpenAI/)).toBeTruthy();
   expect(screen.queryByText("Crawl pages")).toBeNull();
 });
 

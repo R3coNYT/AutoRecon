@@ -1,17 +1,38 @@
-# AutoRecon
+<p align="center">
+  <img src="docs/images/banner.png" alt="AutoRecon. Automate your pentest audits: recon, vulnerability checks and clear reports, in a desktop app or a terminal." width="100%">
+</p>
 
-⚡ **Automated reconnaissance & lightweight pentest audit tool**
+Give AutoRecon a domain, an IP address or a range. It finds the hosts, their services and their web pages, looks for known vulnerabilities and common mistakes, then writes a report that says what to fix first.
 
-AutoRecon performs fast infrastructure analysis, service fingerprinting and CVE correlation. One automated pipeline combines network scanning, web probing, vulnerability lookup and reporting.
+Use it **in a desktop app**, **in a terminal (CLI)**, or both.
 
-Use it **in a terminal (CLI)**, **in a desktop app**, or both.
+![A scan in progress in the desktop app: each host, each step with its duration, and the log](docs/images/live-scan.png)
 
+- [The app in pictures](#-the-app-in-pictures)
 - [CLI or desktop app?](#-cli-or-desktop-app)
 - [Installation](#-installation)
 - [Run AutoRecon](#-run-autorecon)
+- [Use the CLI](#-use-the-cli)
 - [Scope of a target](#-scope-of-a-target)
+- [AI scan](#-ai-scan)
 - [Update](#-update)
 - [Uninstall](#-uninstall)
+
+---
+
+# 📸 The app in pictures
+
+The targets, addresses and results below are invented.
+
+| New scan | Scope of a target |
+|:---:|:---:|
+| ![New scan: client, target, scope, ports and checks](docs/images/new-scan.png) | ![Scope: targets, accounts, exclusions and rules](docs/images/scope.png) |
+| **Results** | **Report** |
+| ![Results: every scan, grouped by client, with its risk](docs/images/results.png) | ![Report: open ports, risk and checks that did not run](docs/images/report.png) |
+| **Vulnerabilities** | **Network maps and plugins** |
+| ![Vulnerabilities of a host, most severe first](docs/images/vulnerabilities.png) | ![Plugins: network mapping, ping and your own](docs/images/plugins.png) |
+| **Settings, here the AI scan** | **Tools** |
+| ![Settings: choice between ChatGPT and Claude, with their key and model](docs/images/settings.png) | ![Tools: the scanning tools, their version, and a button to install the others](docs/images/tools.png) |
 
 ---
 
@@ -20,12 +41,14 @@ Use it **in a terminal (CLI)**, **in a desktop app**, or both.
 - IP / Domain / CIDR target support
 - Subdomain enumeration
 - Scope of a target: pages, accounts, exclusions and forbidden tests
+- AI scan with ChatGPT or Claude, which keeps to the scope
 - Service detection (Nmap)
 - HTTP probing
 - CMS / technology detection
 - WAF detection
 - TLS auditing
 - Web crawling
+- XSS, SQL injection, JWT and CORS checks, and Nuclei templates
 - CVE lookup (NVD API)
 - Risk scoring
 - JSON & PDF reporting
@@ -37,15 +60,15 @@ Use it **in a terminal (CLI)**, **in a desktop app**, or both.
 
 # 🧭 CLI or desktop app?
 
-Both run the same scans and make the same reports. Only the way you use them changes.
+Both run the same scans, with the same options and settings, and make the same reports. Only the way you use them changes.
 
 | | CLI | Desktop app |
 |------|------|------|
-| **Interface** | Menus in a terminal | A window with live progress, results, plugins, settings and tools |
+| **Interface** | Menus in a terminal, or one command | A window with live progress, results, plugins, settings and tools |
 | **Systems** | Windows, Linux, macOS | Windows, Linux (64-bit) |
 | **Download** | One command | An installer, a `.deb` or an AppImage |
 | **Needs first** | Git, and Python 3.10 or later | Nothing: it brings its own Python if needed |
-| **Scanning tools** | The script installs them all | You choose them in the **Tools** screen |
+| **Scanning tools** | The script installs them all. **Tools** shows and adds those that are missing | You choose them in the **Tools** screen |
 | **Good for** | Servers, SSH, terminal users | A desktop computer |
 
 ## One shared engine
@@ -244,59 +267,63 @@ Programs installed on the system, such as Nmap, Go or the packages of `apt` and 
 
 ---
 
-# 🖥 AutoRecon Console (CLI)
+# 🖥 Use the CLI
 
-When launched, the CLI displays a menu:
+Everything the app does for a scan and its settings can be done in the CLI:
 
-```
-Recon on a target
-Recon Results
-Plugins
-Config
-Exit
-```
+| Menu of the CLI | Screen of the app | What you do there |
+|------|------|------|
+| **Recon on a target** | New scan | Choose a client, a target, its scope and the options, then scan |
+| **Recon Results** | Results | Read the summary of a report, open its PDF and its files |
+| **Plugins** | Plugins | Map a network, add the map to a report, ping, run your own plugins |
+| **Tools** | Tools | See the version of each scanning tool, install those that are missing |
+| **Config** | Settings | Default port scan, Shodan key, AI scan, name, logo and signature of the PDF |
 
-The app has the same functions, as screens: **New scan**, **Results**, **Plugins**, **Settings** and **Tools**.
+## Scan from the menu
 
----
-
-# 🎯 Recon on a Target
-
-When selecting **Recon on a target**, the tool will:
-
-- Ask you to choose or create a **client folder**
-- Let you select an existing target or add a new one
-- Ask for the target:
+1. Choose **Recon on a target**, then a client folder, then a target: an IP address, a domain or a range such as `192.168.1.0/24`.
+2. Describe its [scope](#-scope-of-a-target) if there is one.
+3. Press **Enter** to start, or change the options of this scan first:
 
 ```
-IP
-Domain
-CIDR network (example: 192.168.1.0/24)
+Options of this scan:
+ ➤ Start the scan
+   Ports: Auto — masscan ports, else full scan (default)
+   Checks: 15 of 15
+   PDF report: yes
+   ⬅ Back
 ```
 
-Example:
+**Ctrl+C** stops the scan with every tool it started, then goes back to the menu. The hosts already analysed are kept.
 
-```
-example.com
-192.168.1.10
-10.0.0.0/24
-```
+## Scan with one command
 
-Then AutoRecon asks whether to perform:
+For scripts and scheduled scans, run `main.py` in the folder of the engine:
 
-```
-Full Nmap scan (all ports)
+```powershell
+# Windows
+cd C:\Tools\AutoRecon
+.\autorecon_env\Scripts\python.exe main.py -t example.com --pdf --output-dir results/acme/example.com
 ```
 
-If enabled, it will run:
-
+```bash
+# Linux. On macOS, the folder is ~/Tools/AutoRecon
+cd /opt/autorecon
+autorecon_env/bin/python3 main.py -t example.com --pdf --output-dir results/acme/example.com
 ```
-nmap -p- ...
-```
 
-Otherwise it performs a faster standard scan.
+With `results/<client>/<target>` as the output folder, the scan also appears in the app. Unlike the menu, this command writes over a previous scan of that folder instead of archiving it.
 
-The scan pipeline is then launched automatically.
+| Option | Effect |
+|------|------|
+| `--nmap-mode auto`, `full`, `top200` or `custom` | Ports of this scan. Without it, the mode of the settings |
+| `--nmap-args="-sV -p 1-1000"` | Your own Nmap arguments. Keep the equals sign |
+| `--scope brief.txt` | [Scope](#-scope-of-a-target) of the target |
+| `--no-crawl`, `--no-xss`, `--no-sqli`… | Leaves out a check. There is one for each box of the app |
+| `--pdf` | Also writes the PDF report |
+| `--threads`, `--timeout`, `--nmap-timeout`… | Speed and time limits |
+
+`main.py --help` lists them all.
 
 ---
 
@@ -305,7 +332,7 @@ The scan pipeline is then launched automatically.
 Describe what was agreed with the client. The scan obeys it, and the report shows it.
 
 - **App:** **New scan** → **Add a scope**. **Paste a brief** fills in the form from a text.
-- **CLI:** answer yes to the question about the scope after you choose the target, or run `main.py` with `--scope brief.txt`.
+- **CLI:** answer yes to the question about the scope after you choose the target: a text editor opens. Or run `main.py` with `--scope brief.txt`.
 
 A brief has one title per part, in English or in French, then one entry per line:
 
@@ -336,7 +363,7 @@ No order with someone else's email address
 | **Forbidden** | Adapts to four rules: no denial of service, no load testing, no mass fuzzing, no form submitted. Other rules are only shown in the report: follow them yourself |
 
 - Excluding one page of a scanned site turns off Nuclei and the directory search for that site, because they cannot avoid a single page.
-- Scopes and their passwords stay in the `scopes` folder of the engine, readable by your user. They never go into a report.
+- Scopes and their passwords stay in the `scopes` folder of the engine, readable by your user. They never go into a report. They only leave this computer for an [AI scan](#-ai-scan).
 
 ---
 
@@ -353,6 +380,7 @@ ChatGPT or Claude can run the scan instead of the standard steps. The AI chooses
 | AI in use, one at a time | `AI_PROVIDER=openai` or `AI_PROVIDER=claude` |
 | ChatGPT | `OPENAI_API_KEY`, `OPENAI_MODEL` |
 | Claude | `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` |
+| Language of the report | `AI_REPORT_LANGUAGE=english` |
 
 - Both AIs can have a key and a model. Only the one in use receives anything during a scan.
 - Once a key is saved, the list of models comes from OpenAI or Anthropic, and only holds those that the key can use.
@@ -516,6 +544,7 @@ Recon Results
 
 This allows you to:
 
+- read the summary of a report in the terminal: hosts, what to fix first, checks that did not run
 - browse previous scans
 - open report folders
 - review past recon data
