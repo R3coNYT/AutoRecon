@@ -161,6 +161,22 @@ def test_nmap_xml_completes_the_text(tmp_path):
                                     "scripts": [{"name": "http-title", "output": "Home"}]}]
 
 
+def test_a_full_port_scan_gets_a_long_timeout(tmp_path, monkeypatch):
+    from core import nmap_scan
+    seen = []
+
+    def fake(cmd, **kwargs):
+        seen.append(kwargs["timeout"])
+        return b"Nmap done: 1 IP address (1 host up)"
+
+    monkeypatch.setattr(nmap_scan.subprocess, "check_output", fake)
+    # A short quick-scan timeout must not shrink a full scan
+    nmap_scan.nmap_service_scan("10.0.0.1", tmp_path, mode="full", timeout=10)
+    nmap_scan.nmap_service_scan("10.0.0.1", tmp_path, mode="top200", timeout=10)
+    nmap_scan.nmap_service_scan("10.0.0.1", tmp_path, mode="full", timeout=10, timeout_full=50)
+    assert seen == [nmap_scan.FULL_SCAN_TIMEOUT, 10, 50]
+
+
 def test_injections_count_in_the_risk():
     assert risk_score.compute_risk_score({})["score"] == 0  # no DNS audit: nothing to say about SPF
     assert risk_score.compute_risk_score({"sqli_findings": [{}]})["level"] == "HIGH"

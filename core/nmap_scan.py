@@ -90,12 +90,19 @@ def _build_nmap_cmd(host: str, xml_path, mode: str, ports, skip_discovery: bool,
     return cmd
 
 
+# A full 65,535-port scan with service detection can take far longer than a quick one,
+# so it gets its own, much longer default. Override with --nmap-timeout-full.
+FULL_SCAN_TIMEOUT = 3600
+QUICK_SCAN_TIMEOUT = 300
+
+
 def _run_nmap_cmd(cmd: list, full_scan: bool, timeout, timeout_full) -> str:
     try:
         if full_scan:
-            _timeout = timeout_full if timeout_full is not None else (timeout if timeout is not None else 1200)
+            # A short --nmap-timeout must not cut a full scan: it has its own setting.
+            _timeout = timeout_full if timeout_full is not None else FULL_SCAN_TIMEOUT
         else:
-            _timeout = timeout if timeout is not None else 300
+            _timeout = timeout if timeout is not None else QUICK_SCAN_TIMEOUT
         result = subprocess.check_output(cmd, stderr=subprocess.STDOUT, timeout=_timeout)
         return result.decode("utf-8", "ignore")
     except subprocess.CalledProcessError as e:

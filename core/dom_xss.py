@@ -60,11 +60,11 @@ def _inject_fragment(url: str, payload: str) -> str:
 
 
 def scan_dom_xss(pages: list[dict], timeout: int = 15, allowed=None, cookies: list | None = None,
-                 blocked: list | None = None) -> list[dict]:
+                 blocked: list | None = None, auth: dict | None = None) -> list[dict]:
     """
     Run DOM XSS tests via Playwright against crawled pages.
     allowed(url): false for an address that the browser must not load. blocked: names it must not reach, even through
-    a redirect, which allowed() does not see. cookies: session to use.
+    a redirect, which allowed() does not see. cookies: session to use. auth: HTTP Basic credentials, or None.
 
     Returns list of findings:
     [
@@ -121,7 +121,7 @@ def scan_dom_xss(pages: list[dict], timeout: int = 15, allowed=None, cookies: li
             log.warning("Playwright could not launch browser: %s", e)
             return []
 
-        context = browser.new_context(ignore_https_errors=True)
+        context = browser.new_context(ignore_https_errors=True, http_credentials=auth)
         if cookies:
             context.add_cookies(cookies)
         if allowed:

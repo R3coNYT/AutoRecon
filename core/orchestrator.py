@@ -481,12 +481,12 @@ def _analyze_subdomain(sub: str, timeout: int, crawl_depth: int, max_pages: int,
                     arguments += ["--dbms", scope.database()]
 
                 def inject(reached, account):
-                    session = []
+                    session, out = [], base_dir
                     if account:
-                        cookies = Path(tmp) / "cookies.txt"
-                        account.write_cookies(cookies)
-                        session = ["--load-cookies", str(cookies)]
-                    return scan_sqli(reached, output_dir=base_dir, timeout=timeout, extra_args=[*arguments, *session],
+                        # The session (cookies or a Basic password) and sqlmap's own files stay out of the results
+                        out = Path(tmp)
+                        session = account.sqlmap_args(Path(tmp) / "cookies.txt")
+                    return scan_sqli(reached, output_dir=out, timeout=timeout, extra_args=[*arguments, *session],
                                      forms=not account and not scope.forbids("forms"),
                                      gentle=bool(account) or gentle or scope.forbids("fuzz"))
                 sqli = with_accounts(inject)
@@ -546,6 +546,7 @@ def _analyze_subdomain(sub: str, timeout: int, crawl_depth: int, max_pages: int,
             with step_timer(f"DOM XSS ({sub})", host=sub, step="DOM XSS"):
                 res["dom_xss"] = with_accounts(lambda reached, account: scan_dom_xss(
                     reached, timeout=timeout, blocked=scope.blocked_names(), cookies=account and account.browser_cookies(),
+                    auth=account and account.browser_auth(),
                     allowed=(lambda url: not scope.excludes_url(url)) if scope.exclusions else None))
             if res["dom_xss"]:
                 log.info("DOM XSS findings on %s → %d", sub, len(res["dom_xss"]))

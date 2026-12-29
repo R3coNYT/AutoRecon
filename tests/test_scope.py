@@ -268,6 +268,22 @@ def test_basic_authentication(site):
         assert requests.get(f"{base}/basic").status_code == 200
 
 
+def test_basic_auth_reaches_sqlmap_and_the_browser(site, tmp_path):
+    """A Basic account has no cookie, so sqlmap and Playwright get the credentials another way."""
+    base, _ = site
+    basic = account(f"{base}/basic")
+    assert basic.sign_in(5)
+    cookie = tmp_path / "cookies.txt"
+    assert basic.sqlmap_args(cookie) == ["--auth-type", "Basic", "--auth-cred", "demo:Example-1"]
+    assert basic.browser_auth() == {"username": "demo", "password": "Example-1"}
+    assert not cookie.exists()  # the password is not written to disk
+
+    form = account(f"{base}/login")
+    assert form.sign_in(5)
+    assert form.sqlmap_args(cookie) == ["--load-cookies", str(cookie)] and cookie.exists()
+    assert form.browser_auth() is None
+
+
 def test_a_whole_scan_with_an_account(site, offline, monkeypatch, tmp_path):
     base, asked = site
     for name, module in {"crawl_site": crawler, "probe_base": None}.items():
