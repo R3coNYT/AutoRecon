@@ -154,3 +154,14 @@ class Account:
             lines.append("\t".join([self._origin[1], "FALSE", c.path or "/", "TRUE" if c.secure else "FALSE",
                                     str(c.expires or 0), c.name, c.value or ""]))
         path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    def sqlmap_args(self, cookie_path) -> list[str]:
+        """How sqlmap carries this session: HTTP Basic credentials, or a cookie file."""
+        if self._basic:
+            return ["--auth-type", "Basic", "--auth-cred", f"{self.login}:{self._password}"]
+        self.write_cookies(cookie_path)
+        return ["--load-cookies", str(cookie_path)]
+
+    def browser_auth(self) -> dict | None:
+        """HTTP Basic credentials for Playwright, or None when the session is in cookies."""
+        return {"username": self.login, "password": self._password} if self._basic else None
