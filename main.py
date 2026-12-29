@@ -3,10 +3,11 @@ import os
 from pathlib import Path
 from core import ai_providers
 from core.orchestrator import run_audit
-from core.nmap_scan import resolve_nmap_mode_from_env
+from core.nmap_scan import NMAP_MODES, resolve_nmap_mode_from_env, split_custom_args
 from core.logger import setup_logging
 from core.engine import EngineBusy, scan_lock
 from core.scope import read_file, summary
+from core.stop import stop_on_ctrl_c
 
 # Load .env from the project root (if present) — populates os.environ
 try:
@@ -58,12 +59,33 @@ def build_parser():
                         "to prevent resource contention and timeouts.")
     p.add_argument("--pdf", action="store_true", help="Generate PDF report")
     p.add_argument("--json", action="store_true", help="Always write JSON report")
-    p.add_argument("--full", action="store_true", help="Run full Nmap scan (all ports)")
+    p.add_argument("--full", action="store_true", help="Same as --nmap-mode full")
+    p.add_argument("--nmap-mode", choices=NMAP_MODES, default=None,
+                   help="Ports of this scan: auto (those masscan finds), full (all), top200 or custom "
+                        "(default: the one of the settings)")
+    p.add_argument("--nmap-args", default=None, metavar="ARGS",
+                   help="Your own Nmap arguments for this scan, with an equals sign: --nmap-args=\"-sV -p 1-1000\"")
     p.add_argument("--scope", default=None, metavar="FILE",
                    help="Targets, accounts, technologies, exclusions and forbidden tests: a text file with one title "
                         "per part (see the README), or a JSON file")
     p.add_argument("--output-dir", help="Custom output directory", default=None)
     return p
+
+def _check_nmap(parser, args):
+    """Turn --full and --nmap-args into a mode, or stop with a message."""
+    if args.full:
+        if args.nmap_mode not in (None, "full"):
+            parser.error("--full and --nmap-mode contradict each other")
+        args.nmap_mode = "full"
+    if args.nmap_args is not None:
+        if args.nmap_mode not in (None, "custom"):
+            parser.error("--nmap-args only works with --nmap-mode custom")
+        args.nmap_mode = "custom"
+        try:
+            split_custom_args(args.nmap_args)
+        except ValueError as e:
+            parser.error(f"invalid Nmap arguments: {e}")
+
 
 def ai_enabled() -> bool:
     """AI replaces the standard scan when it is on and the active one has a key."""
@@ -74,6 +96,7 @@ def ai_enabled() -> bool:
 def main(cli_args=None):
     parser = build_parser()
     args = parser.parse_args(cli_args)
+    _check_nmap(parser, args)
     with scan_lock():
         return _run(args)
 
@@ -97,10 +120,11 @@ def _run(args):
     ai_api_key = ai_providers.key_of(ai_provider)
     ai_report_language = os.environ.get("AI_REPORT_LANGUAGE", "english").strip() or "english"
 
-    # ── Nmap configuration (from .env, --full flag overrides) ─────────────
+    # ── Nmap configuration (from .env, the options of this scan override) ─
     nmap_mode, nmap_custom_args = resolve_nmap_mode_from_env()
-    if args.full:
-        nmap_mode = "full"
+    nmap_mode = args.nmap_mode or nmap_mode
+    if args.nmap_args is not None:
+        nmap_custom_args = args.nmap_args.strip()
 
     if enable_ai and not ai_api_key:
         log.warning(
@@ -154,6 +178,9 @@ def _run(args):
     return result_paths
 
 if __name__ == "__main__":
+    from core.app_bridge import add_python_tools
+    add_python_tools()
+    stop_on_ctrl_c(build_parser().parse_args().output_dir)
     try:
         main()
     except EngineBusy as e:

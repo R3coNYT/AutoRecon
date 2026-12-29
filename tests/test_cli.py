@@ -1,6 +1,9 @@
 """What the CLI does today. These tests were written before the engine was changed for the desktop app."""
 import json
 import logging
+import re
+import subprocess
+import sys
 import zipfile
 from pathlib import Path
 
@@ -9,7 +12,7 @@ import pytest
 import AutoRecon
 import core.orchestrator as orchestrator
 import main
-from core import scope as scopes
+from core import scope as scopes, settings
 from core.logger import TqdmLoggingHandler, setup_logging
 from core.utils_timer import step_timer
 
@@ -27,6 +30,14 @@ class Answers:
             value = None if kind == "press_any_key_to_continue" else self.answers.pop(0)
             return type("Prompt", (), {"ask": staticmethod(lambda: value)})
         return prompt
+
+    @staticmethod
+    def Choice(title, value=None, **more):
+        return {"title": title, "value": value, **more}
+
+    @staticmethod
+    def Separator(line):
+        return line
 
 
 def audit(target, out, **options):
@@ -47,20 +58,22 @@ def menu(monkeypatch, tmp_path):
     monkeypatch.setattr(AutoRecon, "select_or_create_client_folder", lambda base: client)
     monkeypatch.setattr(AutoRecon, "draw_header", lambda: None)
     monkeypatch.setattr(AutoRecon, "loading", lambda *a: None)
-    monkeypatch.setattr(AutoRecon, "recon_main", calls.append)
+    monkeypatch.setattr(AutoRecon, "run_scan", lambda args: calls.append(args) or 0)
+    monkeypatch.setattr(AutoRecon.tools, "missing", lambda names: [])
+    monkeypatch.setattr(settings, "ENV_FILE", tmp_path / ".env")
     monkeypatch.setattr(AutoRecon, "resolve_nmap_mode_from_env", lambda: ("auto", ""))
     return client, calls
 
 
 def test_new_target(menu, monkeypatch):
     client, calls = menu
-    monkeypatch.setattr(AutoRecon, "questionary", Answers("192.168.1.0/24", False, False))
+    monkeypatch.setattr(AutoRecon, "questionary", Answers("192.168.1.0/24", False, "start"))
     AutoRecon.handle_recon()
     out = client / "192.168.1.0_24"
     assert (out / "target.txt").read_text(encoding="utf-8") == "192.168.1.0/24"
     assert not (out / "backup").exists()
     assert calls == [["-t", "192.168.1.0/24", "--threads", "16", "--crawl-depth", "2",
-                      "--max-pages", "150", "--pdf", "--output-dir", str(out)]]
+                      "--max-pages", "150", "--output-dir", str(out), "--nmap-mode", "auto", "--pdf"]]
 
 
 def test_scanning_again_archives_the_previous_scan(menu, monkeypatch):
@@ -72,36 +85,38 @@ def test_scanning_again_archives_the_previous_scan(menu, monkeypatch):
     (out / "target.txt").write_text("example.com")
     (out / "backup").mkdir()
     (out / "backup" / "older.zip").write_text("keep")
-    monkeypatch.setattr(AutoRecon, "questionary", Answers("example.com", False, True))
+    monkeypatch.setattr(AutoRecon, "questionary", Answers(
+        "example.com", False, "nmap", AutoRecon._NMAP_MODE_LABELS["full"], "start"))
     AutoRecon.handle_recon()
     assert sorted(p.name for p in out.iterdir()) == ["backup", "target.txt"]
     archive = next((out / "backup").glob("example.com_*.zip"))
     assert {"report.json", "target.txt", "nmap/a.txt"} <= set(zipfile.ZipFile(archive).namelist())
     assert (out / "backup" / "older.zip").read_text() == "keep"
-    assert calls[0][-1] == "--full"
+    assert calls[0][-3:] == ["--nmap-mode", "full", "--pdf"]
 
 
 def test_ai_settings(monkeypatch, tmp_path):
-    from core import ai_providers, settings
+    from core import ai_providers
     monkeypatch.setattr(AutoRecon, "BASE_DIR", tmp_path)
     monkeypatch.setattr(settings, "ENV_FILE", tmp_path / ".env")
     monkeypatch.setattr(AutoRecon, "_reload_env", lambda file: None)
     monkeypatch.setattr(ai_providers, "list_models", lambda provider, key: [{"id": "claude-new", "name": "Claude New"}])
     claude = ai_providers.PROVIDERS["claude"]
     prompts = Answers(("use", claude), ("key", claude), " bad key", ("key", claude), "sk-example",
-                      ("model", claude), "claude-new", ("ai", None), False, ("ai", None), True, "back")
-    prompts.Choice = lambda title, value: value
+                      ("model", claude), "claude-new", ("ai", None), False, ("ai", None), True,
+                      ("language", None), "french", "back")
     monkeypatch.setattr(AutoRecon, "questionary", prompts)
     AutoRecon.handle_ai_config()
     assert prompts.answers == []
     now = settings.read_settings()
     assert (now["ai"], now["aiProvider"], now["claudeKey"], now["claudeModel"]) == (True, "claude", True, "claude-new")
+    assert now["language"] == "french"
 
 
 def test_ai_scan_archive_is_named_ai(menu, monkeypatch):
     client, _ = menu
     (client / "example.com" / "ai_scan").mkdir(parents=True)
-    monkeypatch.setattr(AutoRecon, "questionary", Answers("example.com", False, False))
+    monkeypatch.setattr(AutoRecon, "questionary", Answers("example.com", False, "start"))
     AutoRecon.handle_recon()
     assert list((client / "example.com" / "backup").glob("ai_example.com_*.zip"))
 
@@ -118,8 +133,8 @@ def test_the_scope_is_written_in_an_editor_and_given_to_the_scan(menu, monkeypat
         return True
     monkeypatch.setattr(AutoRecon, "_open_editor", editor)
     for _ in range(2):
-        monkeypatch.setattr(AutoRecon, "questionary", Answers("➕ Add a target", "example.com", True, False)
-                            if shown else Answers("example.com", True, False))
+        monkeypatch.setattr(AutoRecon, "questionary", Answers("➕ Add a target", "example.com", True, "start")
+                            if shown else Answers("example.com", True, "start"))
         AutoRecon.handle_recon()
     file = scopes.file_of("acme", "example.com")
     assert calls[1][-2:] == ["--scope", str(file)]
@@ -134,6 +149,164 @@ def test_invalid_target_goes_back_to_the_menu(menu, monkeypatch):
     monkeypatch.setattr(AutoRecon, "questionary", Answers(".."))
     AutoRecon.handle_recon()
     assert calls == [] and (client.parent / "other").exists()
+
+
+def test_every_option_of_the_app_can_be_chosen(menu, monkeypatch, tmp_path):
+    client, calls = menu
+    keep = ["crawl", "nvd"]
+    prompts = Answers("example.com", False, "nmap", AutoRecon._NMAP_MODE_LABELS["custom"], '-sV --script "a b"',
+                      "checks", keep, "pdf", "start")
+    monkeypatch.setattr(AutoRecon, "questionary", prompts)
+    AutoRecon.handle_recon()
+    used = {}
+    monkeypatch.setattr(main, "run_audit", lambda **options: used.update(options))
+    main.main(calls[0])
+    assert (used["nmap_mode"], used["nmap_custom_args"], used["generate_pdf"]) == ("custom", '-sV --script "a b"', False)
+    assert {name for name, value in used.items() if value is True} == {"do_crawl", "use_nvd", "write_json"}
+
+
+def test_going_back_keeps_the_previous_scan(menu, monkeypatch):
+    client, calls = menu
+    (client / "example.com").mkdir()
+    (client / "example.com" / "report.json").write_text("{}")
+    monkeypatch.setattr(AutoRecon, "questionary", Answers("example.com", False, "back"))
+    AutoRecon.handle_recon()
+    monkeypatch.setattr(AutoRecon.tools, "missing", lambda names: ["Nmap"])
+    monkeypatch.setattr(AutoRecon, "questionary", Answers("example.com", False))
+    AutoRecon.handle_recon()
+    assert calls == [] and [p.name for p in (client / "example.com").iterdir()] == ["report.json"]
+
+
+def test_a_scope_removes_the_checks_that_it_forbids(menu, monkeypatch):
+    scopes.save("acme", "example.com", {**scopes.EMPTY, "rules": ["fuzz"]})
+    monkeypatch.setattr(AutoRecon, "questionary", Answers("example.com", False, "start"))
+    AutoRecon.handle_recon()
+    args = menu[1][0]
+    assert "--no-dir-bruteforce" in args and "--no-param-discovery" in args and "--no-xss" not in args
+
+
+def test_ai_scan_asks_for_nothing_and_says_what_it_sends(menu, monkeypatch, capsys):
+    (menu[0].parent / ".env").write_text("ENABLE_AI=true\nOPENAI_API_KEY=example")
+    account = {"url": "https://example.com/login", "login": "demo", "password": "Example-1"}
+    scopes.save("acme", "example.com", {**scopes.EMPTY, "targets": ["https://example.com/"], "credentials": [account]})
+    monkeypatch.setattr(AutoRecon, "questionary", Answers("example.com", False, "start"))
+    monkeypatch.setattr(AutoRecon.console, "width", 300)
+    AutoRecon.handle_recon()
+    shown = capsys.readouterr().out
+    assert "ChatGPT will run this scan and keep to the scope" in shown and "passwords are sent to OpenAI" in shown
+    assert menu[1][0][-2] == "--scope"
+
+
+def test_the_cli_and_the_app_have_the_same_checks():
+    from core.checks import ALWAYS_USED, CHECKS
+    app = Path(AutoRecon.BASE_DIR, "app", "src")
+    text = (app / "lib" / "options.ts").read_text(encoding="utf-8")
+    shown = re.findall(r'{ key: "(\w+)", label: "([^"]+)"(?:, tool: "(\w+)")? }', text)
+    assert shown == [(check.key, check.label, check.tool or "") for check in CHECKS]
+    assert f"ALWAYS_USED = {json.dumps(ALWAYS_USED)};" in (app / "screens" / "NewScan.tsx").read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("arguments, expected", [
+    ([], ("top200", "-sV")),
+    (["--full"], ("full", "-sV")),
+    (["--nmap-mode", "auto"], ("auto", "-sV")),
+    (["--nmap-args=-p 80"], ("custom", "-p 80")),
+    (["--full", "--nmap-mode", "auto"], None),
+    (["--full", "--nmap-args=-p 80"], None),
+    (["--nmap-args='open"], None),
+])
+def test_nmap_options_of_one_scan(monkeypatch, tmp_path, arguments, expected):
+    used = {}
+    monkeypatch.setattr(main, "run_audit", lambda **options: used.update(options))
+    monkeypatch.setattr(main, "resolve_nmap_mode_from_env", lambda: ("top200", "-sV"))
+    command = ["-t", "example.com", "--output-dir", str(tmp_path), *arguments]
+    if expected is None:
+        with pytest.raises(SystemExit):
+            main.main(command)
+        assert not used
+    else:
+        main.main(command)
+        assert (used["nmap_mode"], used["nmap_custom_args"]) == expected
+
+
+# ── Settings and tools ────────────────────────────────────────────────────────
+
+def test_shodan_and_pdf_settings(monkeypatch, tmp_path):
+    from PIL import Image
+    monkeypatch.setattr(AutoRecon, "BASE_DIR", tmp_path)
+    monkeypatch.setattr(settings, "ENV_FILE", tmp_path / ".env")
+    monkeypatch.setattr(settings, "PDF_DIR", tmp_path / "pdf")
+    monkeypatch.setattr(AutoRecon, "_reload_env", lambda file: None)
+    Image.new("RGB", (4, 4)).save(tmp_path / "my logo.png")
+    (tmp_path / "bad.png").write_text("no")
+    monkeypatch.setattr(AutoRecon, "questionary", Answers("example-key"))
+    AutoRecon.handle_shodan_config()
+    prompts = Answers("name", "Example Security", "logo", f'"{tmp_path / "my logo.png"}"', "sign",
+                      str(tmp_path / "bad.png"), "back")
+    monkeypatch.setattr(AutoRecon, "questionary", prompts)
+    AutoRecon.handle_pdf_config()
+    now = settings.read_settings()
+    assert prompts.answers == [] and now["shodanKey"] and now["name"] == "Example Security"
+    assert now["images"]["logo"] and not now["images"]["sign"]
+    monkeypatch.setattr(AutoRecon, "questionary", Answers(""))
+    AutoRecon.handle_shodan_config()
+    assert not settings.read_settings()["shodanKey"]
+
+
+def test_tools_menu(monkeypatch):
+    tool = {"name": "arjun", "usedFor": "Hidden parameters", "required": False, "installed": False, "version": None,
+            "source": "from pypi.org", "manual": None}
+    installed = []
+
+    def install(request, log):
+        installed.append(request["tool"])
+        log("[100%] done")
+        if len(installed) == 1:
+            raise RuntimeError("The download failed")
+    monkeypatch.setattr(AutoRecon, "draw_header", lambda: None)
+    monkeypatch.setattr(AutoRecon.tools, "check_all", lambda: [tool])
+    monkeypatch.setattr(AutoRecon.app_jobs, "install_tool", install)
+    monkeypatch.setattr(AutoRecon, "questionary", Answers("arjun", "again", "arjun", "back"))
+    AutoRecon.handle_tools()
+    assert installed == ["arjun", "arjun"]
+
+
+def test_ctrl_c_ends_a_scan_with_its_tools(tmp_path):
+    """The main thread is waiting for the others, as in a scan."""
+    (tmp_path / "report.json.tmp").touch()
+    code = f"""
+import signal, subprocess, sys, threading, time
+from core.stop import stop_on_ctrl_c
+stop_on_ctrl_c({str(tmp_path)!r})
+tool = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+print(tool.pid, flush=True)
+threading.Thread(target=lambda: (time.sleep(.5), signal.raise_signal(signal.SIGINT)), daemon=True).start()
+lock = threading.Lock(); lock.acquire(); lock.acquire()
+"""
+    import psutil
+    scan = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=30,
+                          cwd=Path(main.__file__).parent)
+    assert scan.returncode == 130, scan.stderr
+    assert "Stopping the scan" in scan.stderr
+    assert not psutil.pid_exists(int(scan.stdout)) and not (tmp_path / "report.json.tmp").exists()
+
+
+def test_a_report_can_be_read_in_the_terminal(tmp_path):
+    from rich.console import Console as Terminal
+    from core.report_text import print_summary
+    host = {"risk": {"score": 72, "level": "HIGH"}, "nmap_structured": {"open_ports": [{"port": 443}]},
+            "sqli_findings": [{"url": "https://acme.example/[red]x", "parameter": "id[/]"}],
+            "checks": [{"name": "Nuclei", "state": "skipped", "reason": "nuclei is not installed"}]}
+    file = tmp_path / "report.json"
+    file.write_text(json.dumps({"input_target": "acme.example", "generated_at": "2026-12-21T16:42:00",
+                                "subdomains": {"acme.example": host}}), encoding="utf-8")
+    terminal = Terminal(record=True, width=160, file=open(tmp_path / "out", "w", encoding="utf-8"))
+    assert print_summary(file, terminal)
+    text = terminal.export_text()
+    for expected in ("High 72", "443", "id[/]", "https://acme.example/[red]x", "nuclei is not installed", "21 December 2026"):
+        assert expected in text
+    file.write_text("[]")
+    assert not print_summary(file, terminal) and not print_summary(tmp_path / "none", terminal)
 
 
 # ── Audit ─────────────────────────────────────────────────────────────────────
