@@ -462,7 +462,7 @@ export function ReportView(props: { report: Report; onBack: () => void; onAgain:
       />
       {failure && <Notice kind="error">{failure}</Notice>}
       {report.error && <Notice kind="error">{report.error} The other files of the scan are listed below.</Notice>}
-      {report.ai && <Notice kind="info">ChatGPT drove this scan. Its report is in the files, under ai_scan/.</Notice>}
+      {report.ai && <Notice kind="info">An AI drove this scan. Its report is in the files, under ai_scan/.</Notice>}
       {report.partial && (
         <Notice kind="warning">This scan was stopped before the end. Only finished hosts are listed.</Notice>
       )}

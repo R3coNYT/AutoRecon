@@ -77,13 +77,26 @@ struct SettingsChanges {
     #[serde(skip_serializing_if = "Option::is_none")]
     ai: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    ai_provider: Option<AiProvider>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     openai_key: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    model: Option<String>,
+    claude_key: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    openai_model: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    claude_model: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     language: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     name: Option<String>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum AiProvider {
+    Openai,
+    Claude,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -263,6 +276,12 @@ async fn save_settings(engine: State<'_, Engine>, changes: SettingsChanges) -> R
     ask(&engine, json!({ "action": "saveSettings", "changes": changes })).await
 }
 
+/// The models of an AI. With a saved key, the engine asks the company that made it.
+#[tauri::command]
+async fn list_models(engine: State<'_, Engine>, provider: AiProvider) -> Result<Value, String> {
+    ask(&engine, json!({ "action": "models", "provider": provider })).await
+}
+
 /// Let the user pick the logo or the signature of the reports. Returns null if they cancel.
 #[tauri::command]
 async fn choose_image(app: AppHandle, engine: State<'_, Engine>, kind: ImageKind) -> Result<Value, String> {
@@ -396,6 +415,7 @@ pub fn run() {
             stop_job,
             read_settings,
             save_settings,
+            list_models,
             choose_image,
             list_scopes,
             save_scope,
@@ -440,6 +460,10 @@ mod tests {
     fn only_changed_settings_are_sent() {
         let changes: SettingsChanges = serde_json::from_value(json!({ "ai": false, "openaiKey": "" })).unwrap();
         assert_eq!(json!(changes), json!({ "ai": false, "openaiKey": "" }));
-        assert!(serde_json::from_value::<SettingsChanges>(json!({ "PATH": "x" })).is_err());
+        let claude = json!({ "aiProvider": "claude", "claudeKey": "k", "claudeModel": "m" });
+        assert_eq!(json!(serde_json::from_value::<SettingsChanges>(claude.clone()).unwrap()), claude);
+        for unknown in [json!({ "PATH": "x" }), json!({ "aiProvider": "other" })] {
+            assert!(serde_json::from_value::<SettingsChanges>(unknown).is_err());
+        }
     }
 }

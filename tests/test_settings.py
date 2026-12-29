@@ -36,7 +36,7 @@ def test_nmap_arguments_are_read_back_as_typed(folder, args):
 
 @pytest.mark.parametrize("changes", [
     {"nmapArgs": "-sV\nENABLE_AI=true"}, {"nmapArgs": "'open"}, {"nmapArgs": "a=${PATH}"}, {"nmapMode": "fast"}, {"openaiKey": "a b"},
-    {"model": "x\ny"}, {"language": "french\r\nX=1"}, {"shodanKey": "a\nB=1"},
+    {"openaiModel": "x\ny"}, {"claudeKey": "a b"}, {"aiProvider": "other"}, {"language": "french\r\nX=1"}, {"shodanKey": "a\nB=1"},
 ])
 def test_bad_values_change_nothing(folder, changes):
     (folder / ".env").write_text("OTHER=1\n", "utf-8")
@@ -54,9 +54,20 @@ def test_keys_are_never_returned(folder):
     assert settings.read_settings()["shodanKey"] is True
 
 
+def test_both_ais_keep_their_key_and_model_but_one_is_used(folder):
+    settings.save_settings({"openaiKey": "sk-secret", "claudeKey": "sk-ant-secret", "openaiModel": "gpt-5"})
+    saved = settings.save_settings({"aiProvider": "claude", "claudeModel": "claude-sonnet-5-6"})
+    assert saved["openaiKey"] is saved["claudeKey"] is True and "secret" not in str(saved)
+    assert (saved["aiProvider"], saved["openaiModel"], saved["claudeModel"]) == ("claude", "gpt-5", "claude-sonnet-5-6")
+    env = read_like_the_cli(folder / ".env")
+    assert (env["AI_PROVIDER"], env["OPENAI_API_KEY"], env["ANTHROPIC_API_KEY"]) == ("claude", "sk-secret", "sk-ant-secret")
+    assert settings.save_settings({"claudeModel": " "})["claudeModel"] == "claude-opus-5-6"
+
+
 def test_defaults_without_any_file(folder):
     read = settings.read_settings()
-    assert (read["nmapMode"], read["ai"], read["model"], read["language"]) == ("auto", False, "gpt-4o", "english")
+    assert (read["nmapMode"], read["ai"], read["language"]) == ("auto", False, "english")
+    assert (read["aiProvider"], read["openaiModel"], read["claudeModel"]) == ("openai", "gpt-4o", "claude-opus-5-6")
     assert read["images"] == {"logo": False, "sign": False}
 
 

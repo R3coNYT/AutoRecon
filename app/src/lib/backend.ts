@@ -2,6 +2,8 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { createContext, useContext } from "react";
 import type {
+  AiModel,
+  AiProvider,
   EngineEvent,
   EngineStatus,
   ImageKind,
@@ -50,6 +52,8 @@ export interface Backend {
   stopJob(): Promise<void>;
   readSettings(): Promise<Settings>;
   saveSettings(changes: SettingsChanges): Promise<Settings>;
+  /** The models that the saved key can use, or the usual ones without a key. */
+  listModels(provider: AiProvider): Promise<AiModel[]>;
   /** Asks for an image file. Null if the user cancels. */
   chooseImage(kind: ImageKind): Promise<Settings | null>;
   listTools(): Promise<Tool[]>;
@@ -86,6 +90,7 @@ export const tauriBackend: Backend = {
   stopJob: () => invoke("stop_job"),
   readSettings: () => invoke("read_settings"),
   saveSettings: (changes) => invoke("save_settings", { changes }),
+  listModels: (provider) => invoke("list_models", { provider }),
   chooseImage: (kind) => invoke("choose_image", { kind }),
   listTools: () => invoke("list_tools"),
   listPlugins: () => invoke("list_plugins"),

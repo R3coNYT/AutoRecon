@@ -95,6 +95,8 @@ def _settings(name):
             return settings.save_settings(request["changes"])
         if name == "image":
             return settings.set_image(request["kind"], request["path"])
+        if name == "models":
+            return settings.list_models(request["provider"])
         return settings.read_settings()
     return call
 
@@ -120,6 +122,7 @@ def _scope(name):
 ACTIONS = {
     "scopes": _scope("list"), "saveScope": _scope("save"), "parseScope": _scope("parse"),
     "settings": _settings("read"), "saveSettings": _settings("save"), "setImage": _settings("image"),
+    "models": _settings("models"),
     "tools": list_tools, "plugins": list_plugins, "maps": list_maps, "attachMap": attach_map,
 }
 

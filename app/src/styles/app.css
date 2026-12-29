@@ -609,6 +609,14 @@ td > .tag:first-child,
 .mode strong {
   font-weight: 560;
 }
+.provider + .provider {
+  border-top: 1px solid var(--line);
+}
+.provider-fields {
+  display: grid;
+  gap: 14px;
+  padding: 10px 14px 16px 41px;
+}
 .mode small {
   color: var(--muted);
   font-size: 0.8125rem;

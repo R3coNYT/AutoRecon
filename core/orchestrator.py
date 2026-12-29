@@ -6,6 +6,7 @@ import threading
 from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor
 from core import events
+from core.ai_providers import PROVIDERS
 from core.subdomains import run_sublist3r
 from core.nmap_scan import nmap_service_scan, infer_scheme_from_nmap
 from core.http_probe import probe_base
@@ -855,7 +856,7 @@ def _run_audit(target: str, threads: int, crawl_depth: int, max_pages: int, time
               do_theharvester=True, do_jwt=True, do_dom_xss=True,
               shodan_api_key=None, nmap_timeout=None, nmap_concurrency=2, nmap_timeout_full=None,
               nmap_mode="auto", nmap_custom_args=None,
-              enable_ai=False, openai_api_key=None, openai_model="gpt-4o",
+              enable_ai=False, ai_provider=None, ai_api_key=None, ai_model=None,
               ai_report_language="english", scope: Scope = None):
 
     if output_dir:
@@ -866,11 +867,12 @@ def _run_audit(target: str, threads: int, crawl_depth: int, max_pages: int, time
 
     base_dir.mkdir(parents=True, exist_ok=True)
 
-    # ── AI mode : bypass standard pipeline, let ChatGPT drive everything ──
-    if enable_ai and openai_api_key:
+    # ── AI mode : bypass standard pipeline, let the AI drive everything ──
+    if enable_ai and ai_provider and ai_api_key:
         log.info("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
-        log.info("🤖 AI mode ACTIVE — ChatGPT will drive the entire scan")
-        log.info("   Model : %s", openai_model)
+        provider = PROVIDERS[ai_provider]
+        log.info("🤖 AI mode ACTIVE — %s will drive the entire scan", provider.name)
+        log.info("   Model : %s", ai_model)
         log.info("   Target: %s", target)
         log.info("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
         try:
@@ -881,10 +883,12 @@ def _run_audit(target: str, threads: int, crawl_depth: int, max_pages: int, time
             log.info("[AI] %d tools detected on this machine.", len(available_tools))
 
             engine = AIEngine(
-                api_key=openai_api_key,
-                model=openai_model,
+                provider=provider,
+                api_key=ai_api_key,
+                model=ai_model,
                 max_iterations=40,
                 command_timeout=180,
+                scope=scope,
             )
             ai_result = engine.run(
                 target=target,
@@ -908,6 +912,10 @@ def _run_audit(target: str, threads: int, crawl_depth: int, max_pages: int, time
         except Exception as exc:
             log.error("[AI] AI engine failed: %s", exc)
             log.warning("[AI] Falling back to standard scan pipeline.")
+            try:
+                (base_dir / "ai_scan").rmdir()  # empty: the AI did nothing, this is not its scan
+            except OSError:
+                pass
 
     # ── Standard pipeline ─────────────────────────────────────────────────
 

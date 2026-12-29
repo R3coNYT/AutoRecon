@@ -146,7 +146,7 @@ def test_nothing_runs_when_everything_is_out_of_scope(offline, monkeypatch, tmp_
     assert audit("example.com", tmp_path, scope=scopes.clean({"outOfScope": ["example.com", "*.example.com"]})) is None
 
 
-def test_ai_does_not_run_with_a_scope(offline, monkeypatch, tmp_path):
+def test_ai_runs_within_a_scope(offline, monkeypatch, tmp_path):
     used = {}
     monkeypatch.setattr(main, "run_audit", lambda **options: used.update(options))
     monkeypatch.setenv("ENABLE_AI", "true")
@@ -154,7 +154,7 @@ def test_ai_does_not_run_with_a_scope(offline, monkeypatch, tmp_path):
     brief = tmp_path / "scope.txt"
     brief.write_text(BRIEF, encoding="utf-8")
     main.main(["-t", "app.example.com", "--output-dir", str(tmp_path), "--scope", str(brief)])
-    assert used["enable_ai"] is False and used["scope"]["rules"] == ["dos", "load", "fuzz", "forms"]
+    assert used["enable_ai"] is True and used["scope"]["rules"] == ["dos", "load", "fuzz", "forms"]
 
 
 def test_the_limits_of_nuclei():

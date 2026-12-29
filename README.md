@@ -336,8 +336,38 @@ No order with someone else's email address
 | **Forbidden** | Adapts to four rules: no denial of service, no load testing, no mass fuzzing, no form submitted. Other rules are only shown in the report: follow them yourself |
 
 - Excluding one page of a scanned site turns off Nuclei and the directory search for that site, because they cannot avoid a single page.
-- The AI scan does not run on a target that has a scope, because it chooses its own commands.
 - Scopes and their passwords stay in the `scopes` folder of the engine, readable by your user. They never go into a report.
+
+---
+
+# 🤖 AI Scan
+
+ChatGPT or Claude can run the scan instead of the standard steps. The AI chooses each command, reads its result, then writes a report.
+
+- **App:** **Settings** → **AI scan**.
+- **CLI:** **Config** → **AI settings**, or edit `.env`.
+
+| Setting | `.env` |
+|------|------|
+| Turn it on | `ENABLE_AI=true` |
+| AI in use, one at a time | `AI_PROVIDER=openai` or `AI_PROVIDER=claude` |
+| ChatGPT | `OPENAI_API_KEY`, `OPENAI_MODEL` |
+| Claude | `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` |
+
+- Both AIs can have a key and a model. Only the one in use receives anything during a scan.
+- Once a key is saved, the list of models comes from OpenAI or Anthropic, and only holds those that the key can use.
+- The commands run on your computer, in bash on Linux and macOS, in PowerShell on Windows. A scanned site can influence the choices of the AI.
+- Results are sent to the company of the AI in use, and each scan is billed to your API key.
+- A model can decline a security question. The API of Claude then lets another Claude model answer when it can. If the AI cannot go on, the standard scan runs.
+
+## AI scan with a scope
+
+When the target has a scope, the AI respects it:
+
+- It receives the scope in its brief: the targets, what is out of scope, the forbidden rules, the technologies and the accounts.
+- Every command it proposes is checked before it runs. A command that names a host out of scope, a host that is not a target, or a forbidden tool (denial of service, load testing, mass fuzzing) is refused, and the reason is sent back to the AI so it adapts.
+- This check reads the hosts a command names: it is a strong guard, not a sandbox. A host hidden in a file or behind a variable is not seen.
+- The accounts, passwords included, are sent to the AI so it can test behind the login. Passwords are hidden in the files the scan saves, but they do reach the AI company.
 
 ---
 

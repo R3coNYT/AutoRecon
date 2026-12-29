@@ -58,7 +58,7 @@ export type EngineEvent =
   | { type: "clock"; at: number }
   | { type: "stopping" }
   | { type: "lost"; detail: string }
-  /** `ai`: ChatGPT runs this scan, without the standard steps */
+  /** `ai`: an AI runs this scan, without the standard steps */
   | { type: "started"; request: ScanRequest; outputDir: string; ai?: boolean }
   | { type: "step"; at: number; host: string; name: string; state: "running" | "done" | "failed" | "skipped"; reason?: string }
   | { type: "log"; at: number; level: LogLevel; text: string }
@@ -185,7 +185,7 @@ export interface Report {
   /** ISO date, or milliseconds when only the folder date is known */
   generatedAt: string | number | null;
   partial?: boolean;
-  /** Driven by ChatGPT: its report is a file, there are no hosts */
+  /** Driven by an AI: its report is a file, there are no hosts */
   ai?: boolean;
   /** Why report.json could not be read */
   error?: string | null;
@@ -241,14 +241,27 @@ export type JobEvent =
 
 export type ImageKind = "logo" | "sign";
 
+export type AiProvider = "openai" | "claude";
+
+export interface AiModel {
+  id: string;
+  name: string;
+}
+
+export type SecretKey = "shodanKey" | "openaiKey" | "claudeKey";
+
 /** Shared with the CLI. API keys never come back from the engine, only whether there is one. */
 export interface Settings {
   nmapMode: NmapMode;
   nmapArgs: string;
   shodanKey: boolean;
   ai: boolean;
+  /** The only AI that scans use. Both can have a key. */
+  aiProvider: AiProvider;
   openaiKey: boolean;
-  model: string;
+  claudeKey: boolean;
+  openaiModel: string;
+  claudeModel: string;
   language: string;
   /** On the cover of the PDF reports */
   name: string;
@@ -258,7 +271,7 @@ export interface Settings {
 
 /** An empty key removes the saved one. */
 export type SettingsChanges = Partial<
-  Omit<Settings, "images" | "shodanKey" | "openaiKey"> & { shodanKey: string; openaiKey: string }
+  Omit<Settings, "images" | SecretKey> & Record<SecretKey, string>
 >;
 
 export interface Tool {

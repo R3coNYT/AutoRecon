@@ -26,7 +26,7 @@ export function ScanIcon({ status, size }: { status: ScanStatus; size: number })
 function activity(scan: ScanState): string {
   if (scan.status === "stopping") return "Finished hosts are kept.";
   if (!scan.outputDir) return "Starting the engine";
-  if (scan.ai) return "ChatGPT runs this scan";
+  if (scan.ai) return "The AI runs this scan";
   if (!scan.hosts.length) return "Looking for hosts";
   const running = new Set(
     scan.hosts.flatMap((host) => host.steps.filter((step) => step.state === "running").map((step) => step.name)),

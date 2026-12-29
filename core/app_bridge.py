@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parent.parent
 RESULTS_DIR = ROOT / "results"
 
 NMAP_ENV = {"full": "FULL_NMAP_SCAN", "top200": "TOP_200_NMAP_SCAN", "custom": "CUSTOM_NMAP_SCAN"}
-SECRETS = ("OPENAI_API_KEY", "SHODAN_API_KEY")
+SECRETS = ("OPENAI_API_KEY", "ANTHROPIC_API_KEY", "SHODAN_API_KEY")
 
 # Options of the app → switch of main.py that turns each one off
 SWITCHES = {
@@ -352,7 +352,7 @@ def _scan(request: dict, channel: Channel, stopper: Stopper, prepare) -> dict:
         _set_nmap_mode(request)
         output_dir = prepare_output_dir(RESULTS_DIR / request["client"], request["target"])
         stopper.output_dir = output_dir
-        ai = cli.ai_enabled() and not limits
+        ai = cli.ai_enabled()
         channel.send({"type": "started", "request": request, "outputDir": str(output_dir), "ai": ai})
         outcome = Outcome(channel)
         events.subscribe(outcome.receive)

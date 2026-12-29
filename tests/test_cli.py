@@ -81,6 +81,23 @@ def test_scanning_again_archives_the_previous_scan(menu, monkeypatch):
     assert calls[0][-1] == "--full"
 
 
+def test_ai_settings(monkeypatch, tmp_path):
+    from core import ai_providers, settings
+    monkeypatch.setattr(AutoRecon, "BASE_DIR", tmp_path)
+    monkeypatch.setattr(settings, "ENV_FILE", tmp_path / ".env")
+    monkeypatch.setattr(AutoRecon, "_reload_env", lambda file: None)
+    monkeypatch.setattr(ai_providers, "list_models", lambda provider, key: [{"id": "claude-new", "name": "Claude New"}])
+    claude = ai_providers.PROVIDERS["claude"]
+    prompts = Answers(("use", claude), ("key", claude), " bad key", ("key", claude), "sk-example",
+                      ("model", claude), "claude-new", ("ai", None), False, ("ai", None), True, "back")
+    prompts.Choice = lambda title, value: value
+    monkeypatch.setattr(AutoRecon, "questionary", prompts)
+    AutoRecon.handle_ai_config()
+    assert prompts.answers == []
+    now = settings.read_settings()
+    assert (now["ai"], now["aiProvider"], now["claudeKey"], now["claudeModel"]) == (True, "claude", True, "claude-new")
+
+
 def test_ai_scan_archive_is_named_ai(menu, monkeypatch):
     client, _ = menu
     (client / "example.com" / "ai_scan").mkdir(parents=True)

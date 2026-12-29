@@ -65,6 +65,47 @@ def _find_address(text: str) -> str | None:
     return found.group(0).rstrip(".)") if found else None
 
 
+# ── Reading the commands of the AI scan ───────────────────────────────────────
+
+_LOCAL = {"localhost", "127.0.0.1", "0.0.0.0", "::1", "[::1]"}
+# A forbidden rule → the AI tools that break it
+_FORBIDDEN_TOOLS = {
+    "dos": r"\b(?:hping3?|t50|slowloris|goldeneye|torshammer|xerxes|mhddos|hulk)\b|--flood",
+    "load": r"(?:^|[;&|]\s*)(?:ab|wrk|siege|locust|k6|vegeta|boom|hey)\b|\bapachebench\b",
+    "fuzz": r"\b(?:ffuf|gobuster|dirb|dirbuster|feroxbuster|wfuzz|dirsearch|hydra|medusa|ncrack|patator|dalfox|arjun|x8)\b|nuclei\b[^|;]*-fuzz",
+}
+_OUTPUT_FLAG = re.compile(r"-o[NXGASJ]|--output|-w|--wordlist|-iL|--input-file")
+_FILE_EXT = re.compile(r"\.(?:txt|xml|json|html?|csv|log|md|out|gnmap|nmap|conf|cfg|ya?ml|png|pdf|db|lst|list)$", re.I)
+
+
+def hosts_in_command(command: str) -> list[str]:
+    """Best-effort: the hosts, addresses and URLs a shell command would contact."""
+    found, skip_next = [], False
+    for raw in command.split():
+        if skip_next:
+            skip_next = False
+            continue
+        if _OUTPUT_FLAG.fullmatch(raw):
+            skip_next = True
+            continue
+        token = raw.split("=", 1)[1] if raw.startswith("-") and "=" in raw else "" if raw.startswith("-") else raw
+        token = token.strip("'\"`()<>")
+        if not token:
+            continue
+        url = _URL.search(token)
+        if url:
+            found.append(url.group(0).rstrip(".,);"))
+            continue
+        if _FILE_EXT.search(token):
+            continue
+        bare = _BARE.search(token)
+        if bare:
+            host = bare.group(0).rstrip(".,);")
+            if host and not _FILE_EXT.search(host):
+                found.append(host)
+    return list(dict.fromkeys(found))
+
+
 class Entry:
     """A page, name, *.name, address or range."""
 
@@ -417,6 +458,51 @@ class Scope:
         text = " ".join(self.data["technologies"]).lower()
         known = {name for word, name in names.items() if word in text}
         return known.pop() if len(known) == 1 else None
+
+    def in_scope_host(self, host: str) -> bool:
+        """Whether a host, address or range is covered by a target."""
+        host = host.lower().rstrip(".")
+        network = _network(host)
+        for target in self.targets:
+            if target.network:
+                if network and network.version == target.network.version and network.subnet_of(target.network):
+                    return True
+            elif target.suffix:
+                if host == target.suffix[1:] or host.endswith(target.suffix):
+                    return True
+            elif target.name == host:
+                return True
+        return False
+
+    def _forbidden_tool(self, command: str) -> str | None:
+        for rule, pattern in _FORBIDDEN_TOOLS.items():
+            if rule in self.rules and re.search(pattern, command, re.I):
+                return rule
+        return None
+
+    def command_problem(self, command: str) -> str | None:
+        """
+        Why a command the AI proposes must not run, or None. Best-effort: it reads the hosts the command names,
+        so a host hidden in a file or behind a variable is not seen.
+        """
+        if not self.defined:
+            return None
+        for token in hosts_in_command(command):
+            if "://" in token:
+                excluded = self.excludes_url(token)
+                host = probe = (urlsplit(token).hostname or "").rstrip(".")
+            else:
+                host = token.split("/", 1)[0].split(":", 1)[0].strip("[]")
+                probe = token.split(":", 1)[0]
+                excluded = bool(self.why_excluded(host, [host] if _network(host) else ()))
+            if excluded:
+                return f"{token} is out of scope"
+            if host and host.lower() not in _LOCAL and self.limited and not self.in_scope_host(probe):
+                return f"{token} is not one of the targets in scope"
+        rule = self._forbidden_tool(command)
+        if rule:
+            return f"{RULES[rule][0]} is forbidden by the scope"
+        return None
 
     def report(self) -> dict:
         """What goes into report.json. Never a password."""

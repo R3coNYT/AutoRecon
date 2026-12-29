@@ -6,13 +6,14 @@ import re
 import shutil
 from pathlib import Path
 
+from core import ai_providers
 from core.engine import ROOT
 from core.nmap_scan import NMAP_MODES, split_custom_args
 
 ENV_FILE = ROOT / ".env"
 PDF_DIR = ROOT / "personalize_pdf"
 IMAGES = ("logo", "sign")
-DEFAULT_MODEL = "gpt-4o"
+PROVIDERS = tuple(ai_providers.PROVIDERS.values())
 _KEY = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=")
 _TRUE = ("true", "1", "yes")
 
@@ -87,12 +88,21 @@ def read_settings() -> dict:
         "nmapArgs": env.get("CUSTOM_NMAP_ARGS", "").strip(),
         "shodanKey": bool(env.get("SHODAN_API_KEY", "").strip()),
         "ai": on["ENABLE_AI"],
-        "openaiKey": bool(env.get("OPENAI_API_KEY", "").strip()),
-        "model": env.get("OPENAI_MODEL", "").strip() or DEFAULT_MODEL,
+        "aiProvider": ai_providers.active(env).id,
+        **{f"{provider.id}Key": bool(ai_providers.key_of(provider, env)) for provider in PROVIDERS},
+        **{f"{provider.id}Model": ai_providers.model_of(provider, env) for provider in PROVIDERS},
         "language": env.get("AI_REPORT_LANGUAGE", "").strip().lower() or "english",
         "name": name_file.read_text(encoding="utf-8-sig").strip() if name_file.exists() else "",
         "images": {kind: _preview(kind) for kind in IMAGES},
     }
+
+
+def list_models(provider_id: str) -> list:
+    """The models of an AI: those that the saved key can use, or the usual ones without a key."""
+    provider = ai_providers.PROVIDERS[provider_id]
+    env = _parse(ENV_FILE.read_text(encoding="utf-8-sig")) if ENV_FILE.exists() else {}
+    key = ai_providers.key_of(provider, env)
+    return ai_providers.list_models(provider, key) if key else ai_providers.known_models(provider)
 
 
 def _preview(kind: str) -> str | bool:
@@ -127,14 +137,19 @@ def save_settings(changes: dict) -> dict:
         values["CUSTOM_NMAP_ARGS"] = changes["nmapArgs"].strip()
     if "ai" in changes:
         values["ENABLE_AI"] = "true" if changes["ai"] else "false"
-    for field, key in (("shodanKey", "SHODAN_API_KEY"), ("openaiKey", "OPENAI_API_KEY")):
+    if "aiProvider" in changes:
+        if changes["aiProvider"] not in ai_providers.PROVIDERS:
+            raise ValueError(f"Unknown AI: {changes['aiProvider']}")
+        values["AI_PROVIDER"] = changes["aiProvider"]
+    for field, key in (("shodanKey", "SHODAN_API_KEY"), *((f"{p.id}Key", p.key_env) for p in PROVIDERS)):
         if field in changes:
             secret = changes[field].strip()
             if not secret.isascii() or any(c.isspace() for c in secret):
                 raise ValueError("An API key has no space or special character.")
             values[key] = secret
-    if "model" in changes:
-        values["OPENAI_MODEL"] = changes["model"].strip() or DEFAULT_MODEL
+    for provider in PROVIDERS:
+        if f"{provider.id}Model" in changes:
+            values[provider.model_env] = changes[f"{provider.id}Model"].strip() or provider.default_model
     if "language" in changes:
         values["AI_REPORT_LANGUAGE"] = changes["language"].strip().lower() or "english"
     if values:
