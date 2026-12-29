@@ -65,11 +65,34 @@ def test_everything_found_is_in_the_report(tmp_path):
         "SQL injection in “id”", "Exposed panel", "https://ref.example/1", "CVE-2021-1", "Used in real attacks", "Redis accessible",
         "with the session of the visitor", "mysql-info", "not confirmed by Nmap: 8443", "https://acme.example/login", "a@acme.example",
         "www.acme.example", "No SPF record", "v=DMARC1; p=reject", "self-signed certificate", "gowitness is not installed",
-        "Stopped after 120 s", "1 private storage space", report_pdf.PREPARED,
+        "Stopped after 120 s", report_pdf.PREPARED,
     ):
         assert expected in text, expected
+    assert "acme.s3.amazonaws.com" not in text  # a guessed name proves nothing
     assert "AKIAABCDEFGHIJKLMNOP" not in text  # a report travels: it must not carry usable secrets
     assert text.count("Sensitive ports exposed: 3306") == 1
+
+
+def test_the_scope_is_in_the_report(tmp_path):
+    scope = {"targets": ["https://acme.example/shop"], "technologies": ["PostgreSQL 18"], "outOfScope": ["https://status.acme.example/", "OVH"],
+             "rules": ["Load tests"], "forbidden": ["No order with someone else's email"], "skipped": [{"host": "status.acme.example", "reason": "Excluded"}],
+             "credentials": [{"url": "https://acme.example/login", "login": "demo", "state": "failed", "reason": "The password was refused"}]}
+    text = text_of(write(tmp_path, {"acme.example": HOST}, scope=scope))
+    for expected in ("https://acme.example/shop", "PostgreSQL 18", "OVH", "Left out by the scan: load tests.", "No order with", "demo", "The password was refused", "Excluded"):
+        assert expected in text, expected
+    assert "Known technologies" not in text_of(write(tmp_path, {"acme.example": HOST}))
+    write(tmp_path, {"acme.example": HOST}, scope={})
+
+
+def test_answers_of_nuclei_and_storage_are_joined():
+    header = lambda name, port: {"template-id": "h", "matcher-name": name, "info": {"name": "Missing headers", "severity": "info"}, "matched-at": f"http://a:{port}"}
+    storage = [{"url": "g", "public": True, "source": "enumeration", "bucket_name": "guess"},
+               {"url": "u", "public": True, "source": "page_reference", "bucket_name": "vendor", "own": False, "found_in": "http://a/"},
+               {"url": "m", "public": False, "missing": True, "source": "page_reference", "bucket_name": "old"}]
+    found = findings.collect({"nuclei": [header("csp", 80), header("hsts", 80), header("csp", 443)], "cloud_buckets": storage})
+    assert [(f["severity"], f["title"]) for f in found] == [
+        ("high", "Storage “old” no longer exists"), ("medium", "Public storage “vendor”"),
+        ("info", "Missing headers (csp, hsts)"), ("info", "Missing headers (csp)")]
 
 
 def test_page_numbers_links_and_bookmarks(tmp_path):

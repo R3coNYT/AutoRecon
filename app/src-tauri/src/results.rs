@@ -75,6 +75,8 @@ pub struct Report {
     pub ai: bool,
     pub error: Option<String>,
     pub hosts: Map<String, Value>,
+    /// What was agreed for the target. Only in an open report, null without a scope.
+    pub scope: Value,
     pub files: Vec<File>,
 }
 
@@ -173,6 +175,7 @@ fn load(results: &Path, id: &str, client: Option<String>, details: bool) -> Repo
         Some(Value::Object(hosts)) => hosts.into_iter().map(|(name, host)| (name, slim(host, details))).collect(),
         _ => Map::new(),
     };
+    let scope = data.remove("scope").filter(|_| details).unwrap_or(Value::Null);
     Report {
         id: id.into(),
         client,
@@ -182,6 +185,7 @@ fn load(results: &Path, id: &str, client: Option<String>, details: bool) -> Repo
         ai: folder.join("ai_scan").is_dir(),
         error,
         hosts,
+        scope,
         files: vec![],
     }
 }
@@ -314,6 +318,9 @@ mod tests {
         assert_eq!(host["nuclei"][0]["response"].as_str().unwrap().chars().count(), MAX_TEXT + 1);
         assert_eq!(host["shodan"], json!({ "192.0.2.1": { "vulns": ["CVE-2020-1"] } }));
         assert_eq!(report.hosts["odd"], json!({}));
+        assert!(report.scope.is_null());
+        write(dir.path(), "a/c/report.json", json!({ "subdomains": {}, "scope": { "targets": ["x"] } }).to_string());
+        assert_eq!(read(dir.path(), "a/c").unwrap().scope, json!({ "targets": ["x"] }));
     }
 
     #[test]

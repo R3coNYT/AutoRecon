@@ -1,4 +1,13 @@
-import type { NetworkMap, Plugin, Report, Settings, Tool } from "./types";
+import type { NetworkMap, Plugin, Report, Scope, Settings, Tool } from "./types";
+
+export const scope: Scope = {
+  targets: ["https://acme.example/shop", "https://acme.example/admin", "203.0.113.10"],
+  credentials: [{ url: "https://acme.example/admin", login: "demo", password: "sample" }],
+  technologies: ["Debian 13", "Caddy", "PostgreSQL 16.2"],
+  outOfScope: ["https://status.acme.example", "OVH"],
+  rules: ["dos", "load", "fuzz", "forms"],
+  forbidden: ["DoS, load tests, mass fuzzing", "No order with someone else's email address"],
+};
 
 export const logoSample =
   "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='60'%3E%3Crect width='60' height='60' rx='10' fill='%23c0392b'/%3E%3Ctext x='72' y='38' font-family='sans-serif' font-size='24'%3ELogo%3C/text%3E%3C/svg%3E";
@@ -21,6 +30,12 @@ export const reports: Report[] = [
     target: "acme.example",
     generatedAt: "2026-12-21T16:42:00",
     files,
+    scope: {
+      ...scope,
+      rules: ["Denial of service", "Load tests", "Mass fuzzing", "Form submission"],
+      credentials: [{ url: "https://acme.example/admin", login: "demo", state: "ok" }],
+      skipped: [{ host: "status.acme.example", reason: "https://status.acme.example is out of scope" }],
+    },
     hosts: {
       "acme.example": {
         resolved_ips: ["203.0.113.10"],

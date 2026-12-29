@@ -5,9 +5,9 @@ import { message, useBackend } from "../lib/backend";
 import { collectFindings } from "../lib/findings";
 import { date, fileSize, plural } from "../lib/format";
 import { incompleteChecks, siteMap, type Address } from "../lib/sitemap";
-import type { HostReport, Report } from "../lib/types";
+import type { HostReport, Report, ReportScope } from "../lib/types";
 
-type Tab = "overview" | "vulnerabilities" | "web" | "files";
+type Tab = "overview" | "vulnerabilities" | "web" | "scope" | "files";
 
 const CHECK_STATES = { partial: "Incomplete", skipped: "Did not run", failed: "Failed" };
 
@@ -297,6 +297,62 @@ function Web({ host, onOpen }: { host: HostReport; onOpen: (name: string) => voi
   );
 }
 
+const ACCOUNT_STATES = { ok: "Signed in", failed: "Failed", unused: "Not used" };
+
+/** What was agreed before the scan, and what came of it. */
+function ScopeView({ scope }: { scope: ReportScope }) {
+  const list = (title: string, items: string[] | undefined, none?: string) =>
+    (items?.length || none) && (
+      <section>
+        <h2>{title}</h2>
+        {items?.length ? (
+          <ul className="reasons">
+            {items.map((item) => (
+              <li key={item} className="wrap">
+                {item}
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="muted">{none}</p>
+        )}
+      </section>
+    );
+  return (
+    <div className="stack">
+      <div className="scope-lists">
+        {list("Targets", scope.targets, "No list: the target and its subdomains.")}
+        {list("Out of scope", scope.outOfScope, "Nothing was excluded.")}
+        {list("Known technologies", scope.technologies)}
+        {list("Forbidden", scope.forbidden)}
+        {list("Left out by the scan", scope.rules)}
+      </div>
+      {!!scope.credentials?.length && (
+        <section>
+          <h2>Accounts</h2>
+          <Rows
+            head={["Login", "Page", "Result"]}
+            rows={scope.credentials.map((account) => [
+              account.login,
+              <Mono text={account.url} />,
+              <>
+                {ACCOUNT_STATES[account.state]}
+                {account.reason && <p className="muted">{account.reason}</p>}
+              </>,
+            ])}
+          />
+        </section>
+      )}
+      {!!scope.skipped?.length && (
+        <section>
+          <h2>Hosts left out</h2>
+          <Rows head={["Host", "Reason"]} rows={scope.skipped.map((item) => [<Mono text={item.host} />, item.reason])} />
+        </section>
+      )}
+    </div>
+  );
+}
+
 function fileIcon(name: string) {
   if (/\.(png|jpe?g|gif|webp)$/i.test(name)) return Image;
   if (/\.json$/i.test(name)) return Braces;
@@ -418,11 +474,12 @@ export function ReportView(props: { report: Report; onBack: () => void; onAgain:
           { id: "overview", label: "Overview" },
           { id: "vulnerabilities", label: "Vulnerabilities", count: collectFindings(host).length },
           { id: "web", label: "Web", count: siteMap(host).length },
+          ...(report.scope ? [{ id: "scope" as const, label: "Scope" }] : []),
           { id: "files", label: "Files", count: report.files.length },
         ]}
       />
       <div className="live">
-        {names.length > 1 && tab !== "files" && (
+        {names.length > 1 && tab !== "files" && tab !== "scope" && (
           <ul className="host-list" aria-label="Hosts">
             {names.map((name) => {
               const risk = report.hosts[name].risk;
@@ -441,6 +498,7 @@ export function ReportView(props: { report: Report; onBack: () => void; onAgain:
           {tab === "overview" && <Overview host={host} />}
           {tab === "vulnerabilities" && <Vulnerabilities host={host} />}
           {tab === "web" && <Web key={selected} host={host} onOpen={open} />}
+          {tab === "scope" && report.scope && <ScopeView scope={report.scope} />}
           {tab === "files" && <Files files={report.files} onOpen={open} />}
         </div>
       </div>

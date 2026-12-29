@@ -176,7 +176,7 @@ def compute_risk_score(sub_report: dict):
     if sub_report.get("open_redirects"):
         score += 8
         reasons.append(f"{len(sub_report['open_redirects'])} open redirect(s) detected")
-    js_secs = sub_report.get("js_secrets", []) or []
+    js_secs = [s for s in sub_report.get("js_secrets", []) or [] if s.get("type") != "Internal Endpoint"]
     high_secrets = [s for s in js_secs if s.get("type") in ("AWS Access Key", "Private Key", "GitHub Token", "Stripe Key")]
     if high_secrets:
         score += 25
@@ -199,14 +199,12 @@ def compute_risk_score(sub_report: dict):
     # =========================
     # 14) Cloud buckets
     # =========================
-    buckets = sub_report.get("cloud_buckets", []) or []
+    # Only those of the target: anyone can own a similar name
+    buckets = [b for b in sub_report.get("cloud_buckets", []) or [] if b.get("own")]
     public_buckets = [b for b in buckets if b.get("public")]
     if public_buckets:
         score += 25
         reasons.append(f"{len(public_buckets)} publicly readable cloud storage bucket(s)")
-    elif buckets:
-        score += 8
-        reasons.append(f"{len(buckets)} cloud storage bucket(s) exposed (access denied, but exists)")
 
     # =========================
     # 15) JWT vulnerabilities

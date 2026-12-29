@@ -159,13 +159,14 @@ def _test_form(
     return findings
 
 
-def scan_xss(pages: list[dict], timeout: int = 7) -> list[dict]:
+def scan_xss(pages: list[dict], timeout: int = 7, forms: bool = True) -> list[dict]:
     """
     Run reflected-XSS probing against all crawled pages.
 
     Args:
         pages:   List of page dicts from crawl_site() — each has at least {"url": ...}.
         timeout: Per-request timeout in seconds.
+        forms:   False to leave the forms alone and only test the parameters of the addresses.
 
     Returns:
         List of finding dicts with keys:
@@ -183,6 +184,8 @@ def scan_xss(pages: list[dict], timeout: int = 7) -> list[dict]:
             # 1. Query-string parameter injection
             findings.extend(_test_url_params(url, session, timeout))
 
+            if not forms:
+                continue
             # 2. Form field injection — re-fetch the page to get its forms
             try:
                 r = session.get(

@@ -31,11 +31,30 @@ describe("collectFindings", () => {
       "critical CVE",
       "high DOM XSS",
       "high Exposed service",
-      "high Cloud bucket",
+      "high Cloud storage",
       "medium JWT",
       "low Subdomain takeover",
       "low Email security",
       "info Shodan",
+    ]);
+  });
+
+  it("joins the answers of Nuclei and leaves out storage that nothing ties to the target, like the PDF", () => {
+    const header = (name: string, port: number) =>
+      ({ "matcher-name": name, info: { name: "Missing headers", severity: "info" }, "matched-at": `http://a:${port}` });
+    const findings = collectFindings({
+      nuclei: [header("csp", 80), header("hsts", 80), header("csp", 443)],
+      cloud_buckets: [
+        { url: "g", public: true, source: "enumeration", bucket_name: "guess" },
+        { url: "u", public: true, source: "page_reference", bucket_name: "vendor", own: false },
+        { url: "m", public: false, missing: true, source: "page_reference", bucket_name: "old" },
+      ],
+    });
+    expect(findings.map((f) => `${f.severity} ${f.title}`)).toEqual([
+      "high Storage “old” no longer exists",
+      "medium Public storage “vendor”",
+      "info Missing headers (csp, hsts)",
+      "info Missing headers (csp)",
     ]);
   });
 

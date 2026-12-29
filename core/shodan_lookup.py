@@ -1,87 +1,89 @@
 """
-Shodan IP lookup — enriches scan results with Shodan intelligence.
-Requires SHODAN_API_KEY environment variable or a key passed directly.
-Falls back gracefully if the key is absent or the shodan package is missing.
+What Shodan already knows about an address.
+
+With a key, the full record. The free plan only opens some addresses, and refuses the others with
+"Requires membership or higher to access": InternetDB, the public database of Shodan, is then used,
+as it is without a key. It gives the ports, names, tags and CVEs, but no banner.
 """
 import logging
 import os
 
+import requests
+
 log = logging.getLogger("recon-audit")
 
-# ── Optional dependency ──────────────────────────────────────────────────────
 try:
     import shodan as shodan_lib
-    _SHODAN_AVAILABLE = True
 except ImportError:
-    _SHODAN_AVAILABLE = False
+    shodan_lib = None
+
+INTERNETDB = "https://internetdb.shodan.io/"
 
 
-def run_shodan_lookup(ips: list[str], api_key: str | None = None) -> dict:
-    """
-    Query Shodan for each IP in *ips*.
-
-    Returns a dict keyed by IP:
-    {
-      "1.2.3.4": {
-        "hostnames": [...],
-        "org": "...",
-        "isp": "...",
-        "country": "...",
-        "open_ports": [22, 80, ...],
-        "vulns": ["CVE-2021-...", ...],
-        "tags": [...],
-        "banners": [{"port": 22, "banner": "..."}, ...],
-        "os": "...",
-        "error": None          # or error string
-      }
+def _full(api, ip: str) -> dict:
+    host = api.host(ip)
+    return {
+        "hostnames": host.get("hostnames", []), "org": host.get("org", ""), "isp": host.get("isp", ""),
+        "country": host.get("country_name", ""), "city": host.get("city", ""), "open_ports": host.get("ports", []),
+        # A list or a dictionary, depending on the plan
+        "vulns": list(host.get("vulns") or []), "tags": host.get("tags", []),
+        "banners": [{"port": item["port"], "banner": item.get("data", "").strip()[:200]}
+                    for item in host.get("data", []) if item.get("port")],
+        "os": host.get("os", ""), "last_update": host.get("last_update", ""), "source": "shodan", "error": None,
     }
-    """
+
+
+def _public(ip: str, timeout: int) -> dict | None:
+    """The entry of InternetDB, or None when it has nothing about this address."""
+    answer = requests.get(INTERNETDB + ip, timeout=timeout, headers={"User-Agent": "ReconAudit/1.0"})
+    if answer.status_code == 404:
+        return None
+    answer.raise_for_status()
+    data = answer.json()
+    return {"hostnames": data.get("hostnames", []), "open_ports": data.get("ports", []), "vulns": data.get("vulns", []),
+            "tags": data.get("tags", []), "banners": [], "source": "internetdb", "error": None}
+
+
+def _why(error: str) -> str:
+    """The refusals of Shodan, in words that say what to do."""
+    text = error.lower()
+    if "membership" in text or "access denied" in text or "403" in text:
+        return "The plan of your Shodan key does not cover this address (a paid membership is needed)"
+    if "invalid api key" in text or "401" in text:
+        return "Shodan refused the API key: check it in the settings"
+    return f"Shodan answered: {error}"
+
+
+def run_shodan_lookup(ips: list[str], api_key: str | None = None, timeout: int = 10, problem=None) -> dict:
+    """Returns {ip: record}. problem(reason) is called when the full record could not be read."""
+    problem = problem or (lambda reason: None)
     key = api_key or os.environ.get("SHODAN_API_KEY", "")
-
-    if not _SHODAN_AVAILABLE:
-        log.debug("shodan package not installed — skipping Shodan lookup")
-        return {}
-
-    if not key:
-        log.debug("SHODAN_API_KEY not set — skipping Shodan lookup")
-        return {}
-
-    api = shodan_lib.Shodan(key)
+    api = shodan_lib.Shodan(key) if shodan_lib and key else None
     results = {}
-
     for ip in ips:
+        reason = None
+        if api:
+            try:
+                results[ip] = _full(api, ip)
+                continue
+            except Exception as e:
+                if "no information available" in str(e).lower():
+                    log.info("Shodan knows nothing about %s", ip)
+                    continue
+                reason = _why(str(e))
+                log.warning("Shodan lookup of %s: %s", ip, reason)
         try:
-            host = api.host(ip)
-            banners = []
-            for item in host.get("data", []):
-                port = item.get("port")
-                banner = item.get("data", "").strip()[:200]
-                if port:
-                    banners.append({"port": port, "banner": banner})
-
-            results[ip] = {
-                "hostnames": host.get("hostnames", []),
-                "org": host.get("org", ""),
-                "isp": host.get("isp", ""),
-                "country": host.get("country_name", ""),
-                "city": host.get("city", ""),
-                "open_ports": host.get("ports", []),
-                "vulns": list(host.get("vulns", {}).keys()),
-                "tags": host.get("tags", []),
-                "banners": banners,
-                "os": host.get("os", ""),
-                "last_update": host.get("last_update", ""),
-                "error": None,
-            }
-            log.info("Shodan: %s — %d ports, %d vulns",
-                     ip, len(results[ip]["open_ports"]), len(results[ip]["vulns"]))
-
-        except shodan_lib.APIError as e:
-            msg = str(e)
-            log.warning("Shodan lookup failed for %s: %s", ip, msg)
-            results[ip] = {"error": msg}
-        except Exception as e:
-            log.warning("Shodan unexpected error for %s: %s", ip, e)
-            results[ip] = {"error": str(e)}
-
+            record = _public(ip, timeout)
+        except (requests.RequestException, ValueError) as e:
+            log.warning("InternetDB lookup of %s failed: %s", ip, e)
+            problem(f"{reason or 'No API key'}. The public database of Shodan did not answer either")
+            results[ip] = {"error": reason or str(e)}
+            continue
+        if record:
+            results[ip] = record
+        else:
+            log.info("The public database of Shodan has nothing about %s", ip)
+        if reason:
+            problem(f"{reason}. Its public database was used instead"
+                    + ("" if record else ", and has nothing about this address"))
     return results

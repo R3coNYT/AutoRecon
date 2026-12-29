@@ -21,12 +21,13 @@ def _wordlist_path() -> str | None:
     return str(wl) if wl.exists() else None
 
 
-def run_dir_bruteforce(url: str, output_dir: Path = None, timeout: int = 120, problem=None) -> list:
+def run_dir_bruteforce(url: str, output_dir: Path = None, timeout: int = 120, problem=None, gentle=False) -> list:
     """
     Returns a list of {path, url, status, size, redirect}.
-    problem(reason) is called when the search failed or could not try every name.
+    problem(reason) is called when the search failed or could not try every name. gentle: few requests at once.
     """
     problem = problem or (lambda reason: None)
+    threads = "4" if gentle else "20"
     wordlist = _wordlist_path()
     if not wordlist:
         log.warning("Wordlist not found — skipping dir bruteforce")
@@ -37,10 +38,10 @@ def run_dir_bruteforce(url: str, output_dir: Path = None, timeout: int = 120, pr
     gobuster, ffuf = shutil.which("gobuster"), shutil.which("ffuf")
     if gobuster:
         name, parse = "gobuster", _parse_gobuster
-        cmd = [gobuster, "dir", "-u", base, "-w", wordlist, "-q", "--no-tls-validation", "-t", "20", "--timeout", "10s"]
+        cmd = [gobuster, "dir", "-u", base, "-w", wordlist, "-q", "--no-tls-validation", "-t", threads, "--timeout", "10s"]
     elif ffuf:
         name, parse = "ffuf", _parse_ffuf
-        cmd = [ffuf, "-u", base + "FUZZ", "-w", wordlist, "-mc", "200,204,301,302,307,401,403", "-json", "-s", "-t", "20"]
+        cmd = [ffuf, "-u", base + "FUZZ", "-w", wordlist, "-mc", "200,204,301,302,307,401,403", "-json", "-s", "-t", threads]
     else:
         log.info("Neither gobuster nor ffuf found — skipping dir bruteforce")
         return []

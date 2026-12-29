@@ -2,6 +2,7 @@ import os
 import sys
 import shutil
 import subprocess
+import tempfile
 import questionary
 import logging
 from pathlib import Path
@@ -13,7 +14,8 @@ from core.plugin_loader import load_plugins
 from core.result_browser import browse_results
 from core.client_folder_select import select_or_create_client_folder
 from core.engine import EngineBusy, scan_lock
-from core.scan_prep import prepare_output_dir
+from core.scan_prep import check_target, prepare_output_dir
+from core import scope as scopes
 from core.settings import ensure_env_file, nmap_env, set_env_values
 from core.nmap_scan import resolve_nmap_mode_from_env, split_custom_args
 
@@ -157,8 +159,35 @@ def handle_recon():
     questionary.press_any_key_to_continue().ask()
 
 
+def _edit_scope(client, target):
+    """Offer to describe the scope in a text editor. Returns the file of the scope, or None without a scope."""
+    file = scopes.file_of(client, target)
+    scope = scopes.load(client, target)
+    question = f"Edit the scope of this target ({scopes.summary(scope)})?" if scope else \
+        "Describe the scope (targets, accounts, technologies, out of scope, forbidden)?"
+    if questionary.confirm(question, default=False).ask():
+        text = "# One entry per line. Replace \"(saved)\" to change a password.\n\n" + scopes.to_text(scope or scopes.EMPTY)
+        with tempfile.TemporaryDirectory() as folder:
+            draft = Path(folder) / "scope.txt"
+            draft.write_text(text, encoding="utf-8")
+            while _open_editor(draft):
+                try:
+                    scope = scopes.save(client, target, scopes.parse(draft.read_text(encoding="utf-8-sig")))
+                    console.print(f"[bold green]Scope saved:[/bold green] {scopes.summary(scope) if scope else 'none'}")
+                    break
+                except ValueError as e:
+                    console.print(f"\n[bold red]{e}[/bold red]")
+                    if not questionary.confirm("Open the editor again?", default=True).ask():
+                        raise
+            else:
+                raise ValueError("The scope was not changed, so the scan did not start.")
+    return file if scope else None
+
+
 def _prepare_and_scan(client_folder, target):
     try:
+        check_target(target)
+        scope_file = _edit_scope(client_folder.name, target)
         output_dir = prepare_output_dir(client_folder, target)
     except ValueError as e:
         console.print(f"\n[bold red]{e}[/bold red]")
@@ -186,6 +215,8 @@ def _prepare_and_scan(client_folder, target):
 
     if full_scan:
         args.append("--full")
+    if scope_file:
+        args += ["--scope", str(scope_file)]
 
     console.print("\n[bold red]Launching scan...[/bold red]")
 
@@ -295,6 +326,13 @@ def handle_env_editor():
     console.print(f"\n[bold cyan]Editing:[/bold cyan] {env_file}")
     console.print("[dim]Save and close the editor to return to the menu.[/dim]\n")
 
+    if _open_editor(env_file):
+        _reload_env(env_file)
+    questionary.press_any_key_to_continue().ask()
+
+
+def _open_editor(file):
+    """Open a file and wait until the user closes it. False without an editor."""
     # Pick editor: honour $EDITOR, fall back to platform default
     editor = os.environ.get("EDITOR", "")
     if not editor:
@@ -308,14 +346,11 @@ def handle_env_editor():
             editor = "vi"
 
     try:
-        subprocess.call([editor, str(env_file)])
+        subprocess.call([editor, str(file)])
+        return True
     except FileNotFoundError:
         console.print(f"[bold red]Editor '{editor}' not found.[/bold red] Set the EDITOR env var.")
-        questionary.press_any_key_to_continue().ask()
-        return
-
-    _reload_env(env_file)
-    questionary.press_any_key_to_continue().ask()
+        return False
 
 
 # =========================

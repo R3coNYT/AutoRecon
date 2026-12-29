@@ -9,6 +9,7 @@ Use it **in a terminal (CLI)**, **in a desktop app**, or both.
 - [CLI or desktop app?](#-cli-or-desktop-app)
 - [Installation](#-installation)
 - [Run AutoRecon](#-run-autorecon)
+- [Scope of a target](#-scope-of-a-target)
 - [Update](#-update)
 - [Uninstall](#-uninstall)
 
@@ -18,6 +19,7 @@ Use it **in a terminal (CLI)**, **in a desktop app**, or both.
 
 - IP / Domain / CIDR target support
 - Subdomain enumeration
+- Scope of a target: pages, accounts, exclusions and forbidden tests
 - Service detection (Nmap)
 - HTTP probing
 - CMS / technology detection
@@ -295,6 +297,47 @@ nmap -p- ...
 Otherwise it performs a faster standard scan.
 
 The scan pipeline is then launched automatically.
+
+---
+
+# 📐 Scope of a Target
+
+Describe what was agreed with the client. The scan obeys it, and the report shows it.
+
+- **App:** **New scan** → **Add a scope**. **Paste a brief** fills in the form from a text.
+- **CLI:** answer yes to the question about the scope after you choose the target, or run `main.py` with `--scope brief.txt`.
+
+A brief has one title per part, in English or in French, then one entry per line:
+
+```
+Targets
+https://app.example.com/
+https://app.example.com/admin  # login: demo / password: Example-1
+203.0.113.10
+
+Technologies
+Debian 13, PostgreSQL 16.2
+
+Out of scope
+https://status.example.com/
+OVH, GitHub
+
+Forbidden
+DoS, load tests, mass fuzzing
+No order with someone else's email address
+```
+
+| Part | What the scan does with it |
+|------|------|
+| **Targets** | Only these are scanned, even pages that nothing links to. Add `*.example.com` for the subdomains |
+| **Accounts** | Signs in once, then tests the pages behind the login. It sends no form there, and does not follow links that sign out, delete or send |
+| **Technologies** | Looks up the known vulnerabilities of those with an exact version |
+| **Out of scope** | Never contacts these names, addresses, ranges or pages, even through a link or a redirect. The name of a company is only shown in the report |
+| **Forbidden** | Adapts to four rules: no denial of service, no load testing, no mass fuzzing, no form submitted. Other rules are only shown in the report: follow them yourself |
+
+- Excluding one page of a scanned site turns off Nuclei and the directory search for that site, because they cannot avoid a single page.
+- The AI scan does not run on a target that has a scope, because it chooses its own commands.
+- Scopes and their passwords stay in the `scopes` folder of the engine, readable by your user. They never go into a report.
 
 ---
 

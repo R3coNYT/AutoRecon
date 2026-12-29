@@ -1,13 +1,15 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { NmapModePicker } from "../components/NmapModePicker";
 import { Select } from "../components/Select";
 import { Field, Header, Notice } from "../components/ui";
-import { message } from "../lib/backend";
+import { message, useBackend } from "../lib/backend";
 import { date, plural } from "../lib/format";
 import { CHECKS, defaultOptions } from "../lib/options";
-import type { EngineStatus, Listing, NmapMode, ScanRequest, Settings, Tool } from "../lib/types";
+import { EMPTY_SCOPE, folderName, mainTarget, summary } from "../lib/scope";
+import type { EngineStatus, Listing, NmapMode, SavedScope, ScanRequest, Scope, Settings, Tool } from "../lib/types";
 import { validateNmapArgs, validateTarget } from "../lib/validate";
 import { engineProblem } from "./Engine";
+import { ScopeEditor } from "./ScopeEditor";
 
 const NEW_CLIENT = "__new__";
 /** Tools of the steps that cannot be turned off */
@@ -28,6 +30,7 @@ export function NewScan(props: {
   onOpenSettings: () => void;
   onOpenScan: () => void;
 }) {
+  const backend = useBackend();
   const { clients, reports } = props.listing;
   // The engine may have renamed the client to a valid folder name
   const drafted = props.draft.client;
@@ -45,6 +48,15 @@ export function NewScan(props: {
   const [submitted, setSubmitted] = useState(false);
   const [starting, setStarting] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
+  const [scopes, setScopes] = useState<SavedScope[]>([]);
+  // Entered before the client or the target, so not saved yet
+  const [unsaved, setUnsaved] = useState<Scope | null>(null);
+  const [editing, setEditing] = useState(false);
+
+  const usable = props.engine.canScan;
+  useEffect(() => {
+    if (usable) backend.listScopes().then(setScopes, (error) => setFailure(message(error)));
+  }, [backend, usable]);
 
   const clientName = client === NEW_CLIENT ? newClient.trim() : client;
   const clientError = clientName ? null : "Name the client. Results are grouped under it.";
@@ -54,8 +66,13 @@ export function NewScan(props: {
   const problem =
     engineProblem(props.engine) ?? (missing("Nmap") ? "Nmap is not installed. No scan can run without it." : null);
   const ai = !!props.settings?.ai;
-  const byAi = ai && !!props.settings?.openaiKey;
-  const wanted = CHECKS.flatMap((group) => group.options).filter((option) => options[option.key]);
+  const scope =
+    unsaved ?? scopes.find((item) => item.client === folderName(clientName) && item.target === target.trim())?.scope;
+  const limits = scope && summary(scope);
+  const byAi = ai && !!props.settings?.openaiKey && !limits;
+  // The engine leaves them out too
+  const forbidden = (key: string) => !!scope?.rules.includes("fuzz") && (key === "dir_bruteforce" || key === "param_discovery");
+  const wanted = CHECKS.flatMap((group) => group.options).filter((option) => options[option.key] && !forbidden(option.key));
   const skipped = [...ALWAYS_USED, ...wanted.map((option) => option.tool)].filter(missing);
 
   const submit = async (event: FormEvent) => {
@@ -65,6 +82,10 @@ export function NewScan(props: {
     setStarting(true);
     setFailure(null);
     try {
+      if (unsaved) {
+        setScopes(await backend.saveScope(clientName, target.trim(), unsaved));
+        setUnsaved(null);
+      }
       await props.onStart({ client: clientName, target: target.trim(), nmapMode: mode, nmapArgs: args.trim(), options });
     } catch (error) {
       setFailure(message(error));
@@ -72,6 +93,21 @@ export function NewScan(props: {
     }
   };
 
+  const saveScope = async (scope: Scope) => {
+    const host = target.trim() || mainTarget(scope) || "";
+    if (clientError || validateTarget(host)) setUnsaved(scope);
+    else {
+      setScopes(await backend.saveScope(clientName, host, scope));
+      setUnsaved(null);
+    }
+    setTarget(host);
+    setEditing(false);
+  };
+
+  if (editing)
+    return (
+      <ScopeEditor target={target.trim()} scope={scope ?? EMPTY_SCOPE} onSave={saveScope} onCancel={() => setEditing(false)} />
+    );
   return (
     <form className="page" onSubmit={submit} noValidate>
       <Header title="New scan" detail="Only scan systems you are authorized to test." />
@@ -99,7 +135,9 @@ export function NewScan(props: {
         >
           {byAi
             ? "ChatGPT will run this scan. It chooses the commands, so there is no check to select."
-            : "The AI scan is on but has no OpenAI key. The standard scan will run."}
+            : limits
+              ? "This target has a scope. The standard scan will run, because ChatGPT could leave it."
+              : "The AI scan is on but has no OpenAI key. The standard scan will run."}
         </Notice>
       )}
       <div className="scroll">
@@ -146,6 +184,15 @@ export function NewScan(props: {
                 onChange={(e) => setTarget(e.target.value)}
               />
             </Field>
+            <div className="scope-row">
+              <div>
+                <strong>Scope</strong>
+                <p className="muted">{limits ?? "Targets, accounts, exclusions and forbidden tests"}</p>
+              </div>
+              <button type="button" className="button" disabled={!usable} onClick={() => setEditing(true)}>
+                {limits ? "Edit scope" : "Add a scope"}
+              </button>
+            </div>
             {!byAi && <NmapModePicker mode={mode} args={args} onMode={setMode} onArgs={setArgs} />}
           </section>
 
@@ -158,14 +205,16 @@ export function NewScan(props: {
                     <label key={option.key} className="check">
                       <input
                         type="checkbox"
-                        checked={!!options[option.key]}
+                        checked={!!options[option.key] && !forbidden(option.key)}
+                        disabled={forbidden(option.key)}
                         onChange={(e) => setOptions({ ...options, [option.key]: e.target.checked })}
                       />
                       <span>
                         {option.label}
-                        {missing(option.tool) && <small className="missing"> needs {option.tool}</small>}
+                        {forbidden(option.key) && <small className="muted"> forbidden by the scope</small>}
+                        {!forbidden(option.key) && missing(option.tool) && <small className="missing"> needs {option.tool}</small>}
                         {option.key === "shodan" && props.settings?.shodanKey === false && (
-                          <small className="missing"> needs an API key</small>
+                          <small className="muted"> public data only, without a key</small>
                         )}
                       </span>
                     </label>

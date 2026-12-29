@@ -132,7 +132,7 @@ export function SettingsScreen(props: { settings: Settings; onSaved: (settings: 
             <Secret
               id="shodan"
               label="API key"
-              hint="Without a key, Shodan lookups are skipped."
+              hint="Without a key, only the public database of Shodan is used: ports and CVEs, without the details."
               saved={settings.shodanKey}
               value={changes.shodanKey}
               onChange={(shodanKey) => set({ shodanKey })}

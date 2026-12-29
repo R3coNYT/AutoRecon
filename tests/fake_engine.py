@@ -8,7 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from core import app_bridge  # noqa: E402
+from core import app_bridge, scope  # noqa: E402
 
 results, scenario = Path(sys.argv[1]), sys.argv[2]
 SLEEP = [sys.executable, "-c", "import time; time.sleep(120)"]
@@ -97,4 +97,5 @@ if scenario == "plugin":
     plugin_loader.PLUGINS_DIR = results
 
 app_bridge.RESULTS_DIR = results
+scope.FOLDER = results / "scopes"
 app_bridge.main(prepare)

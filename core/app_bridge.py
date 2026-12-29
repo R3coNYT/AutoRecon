@@ -81,7 +81,7 @@ def validate_request(request: dict) -> dict:
     }
 
 
-def _cli_args(request: dict, output_dir: Path) -> list:
+def _cli_args(request: dict, output_dir: Path, scope_file: Path = None) -> list:
     """Same values as the CLI menu."""
     args = ["-t", request["target"], "--threads", "16", "--crawl-depth", "2", "--max-pages", "150",
             "--output-dir", str(output_dir)]
@@ -89,6 +89,8 @@ def _cli_args(request: dict, output_dir: Path) -> list:
     args += [switch for key, switch in SWITCHES.items() if not options.get(key, True)]
     if options.get("pdf", True):
         args.append("--pdf")
+    if scope_file:
+        args += ["--scope", str(scope_file)]
     return args
 
 
@@ -189,11 +191,13 @@ class Channel:
                 pass
 
 
+_passwords = set()  # of the accounts of the scope
+
+
 def redact(text: str) -> str:
-    for name in SECRETS:
-        secret = os.environ.get(name, "").strip()
-        if len(secret) >= 8:
-            text = text.replace(secret, "***")
+    keys = [os.environ.get(name, "").strip() for name in SECRETS]
+    for secret in [*(key for key in keys if len(key) >= 8), *(password for password in _passwords if len(password) >= 5)]:
+        text = text.replace(secret, "***")
     return text
 
 
@@ -333,11 +337,14 @@ class Outcome:
 
 
 def _scan(request: dict, channel: Channel, stopper: Stopper, prepare) -> dict:
-    from core import events
+    from core import events, scope
     from core.engine import scan_lock
     from core.scan_prep import prepare_output_dir
 
     request = validate_request(request)
+    # Before anything else: a scope that cannot be read stops the scan
+    limits = scope.load(request["client"], request["target"])
+    _passwords.update(account["password"] for account in (limits or {}).get("credentials", []))
     with scan_lock():
         import main as cli  # loads the .env
         if prepare:
@@ -345,12 +352,13 @@ def _scan(request: dict, channel: Channel, stopper: Stopper, prepare) -> dict:
         _set_nmap_mode(request)
         output_dir = prepare_output_dir(RESULTS_DIR / request["client"], request["target"])
         stopper.output_dir = output_dir
-        ai = cli.ai_enabled()
+        ai = cli.ai_enabled() and not limits
         channel.send({"type": "started", "request": request, "outputDir": str(output_dir), "ai": ai})
         outcome = Outcome(channel)
         events.subscribe(outcome.receive)
         logging.getLogger().addHandler(_LogHandler(channel))
-        return outcome.result(cli.main(_cli_args(request, output_dir)))
+        return outcome.result(cli.main(
+            _cli_args(request, output_dir, scope.file_of(request["client"], request["target"]) if limits else None)))
 
 
 def main(prepare=None):

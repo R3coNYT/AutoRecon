@@ -47,7 +47,8 @@ def _run_nmap_sn(target, extra_args=None):
     return _parse_nmap_hosts(output)
 
 
-def nmap_discover(target):
+def nmap_discover(target, exclude=()):
+    left_out = ["--exclude", ",".join(exclude)] if exclude else []
     try:
         # --- Pass 1: full probe set (requires admin/root for raw-socket probes)
         # -PR  : ARP ping  — most reliable on local LAN, no privileges needed
@@ -56,6 +57,7 @@ def nmap_discover(target):
         alive = _run_nmap_sn(
             target,
             extra_args=[
+                *left_out,
                 "-PR",
                 "-PE", "-PP", "-PM",
                 "-PS22,80,443,8000,8080,8443,9443,3389,5900,51821",
@@ -69,6 +71,7 @@ def nmap_discover(target):
             alive = _run_nmap_sn(
                 target,
                 extra_args=[
+                    *left_out,
                     "--unprivileged",
                     "-PS22,80,443,8000,8080,8443,9443,3389,5900,51821",
                 ]
@@ -80,7 +83,7 @@ def nmap_discover(target):
         return []
 
 
-def discover_hosts(ips, threads=10):
+def discover_hosts(ips, threads=10, exclude=()):
     targets = []
     
     for ip in ips:
@@ -98,7 +101,7 @@ def discover_hosts(ips, threads=10):
     alive = []
 
     with ThreadPoolExecutor(max_workers=threads) as ex:
-        futures = {ex.submit(nmap_discover, target): target for target in targets}
+        futures = {ex.submit(nmap_discover, target, exclude): target for target in targets}
         
         for fut in as_completed(futures):
 

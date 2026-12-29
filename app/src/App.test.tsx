@@ -5,7 +5,8 @@ import { Crash } from "./components/Crash";
 import { BackendContext, type Backend } from "./lib/backend";
 import { ReportView } from "./screens/Report";
 import * as mock from "./lib/mock";
-import type { EngineEvent, EngineStatus, JobEvent, Listing, Report, SetupEvent, Tool } from "./lib/types";
+import { createSampleBackend } from "./lib/sample";
+import type { EngineEvent, EngineStatus, JobEvent, Listing, Report, SavedScope, Scope, SetupEvent, Tool } from "./lib/types";
 
 afterEach(cleanup);
 
@@ -96,6 +97,9 @@ async function openApp(options: { engine?: Partial<EngineStatus>; listing?: List
     listResults: vi.fn(async () => options.listing ?? { clients: ["acme"], reports: [] }),
     readReport: vi.fn(async () => report({})),
     openItem: vi.fn(async () => {}),
+    listScopes: vi.fn(async () => [] as SavedScope[]),
+    saveScope: vi.fn(async (client: string, target: string, scope: Scope) => [{ client, target, scope }]),
+    parseScope: vi.fn(async () => mock.scope),
     startScan: vi.fn(async () => {}),
     watchScan: vi.fn(async (onEvent: typeof send) => void (send = onEvent)),
     stopScan: vi.fn(async () => {}),
@@ -529,4 +533,62 @@ it("uses neither plugins nor settings with an outdated engine", async () => {
     expect(screen.getByText(/needs version 1\.0\.0/)).toBeTruthy();
   }
   for (const call of [backend.readSettings, backend.listTools, backend.listPlugins]) expect(call).not.toHaveBeenCalled();
+});
+
+it("fills in the scope from a brief, saves it for the target, then edits it", async () => {
+  const { backend } = await openApp();
+  await click("Add a scope");
+  await click("Paste a brief");
+  type("Brief", "Targets ...");
+  await click("Fill in the form");
+  expect(screen.getByLabelText<HTMLTextAreaElement>("Targets").value).toContain("https://acme.example/shop");
+  expect(screen.getByLabelText<HTMLInputElement>(/No load testing/).checked).toBe(true);
+  type("Out of scope", "status.acme.example\n\n status.acme.example ");
+  await click("Save scope");
+  expect(backend.saveScope).toHaveBeenCalledWith("acme", "acme.example", { ...mock.scope, outOfScope: ["status.acme.example"] });
+  expect(screen.getByLabelText<HTMLInputElement>("Target").value).toBe("acme.example");
+  expect(screen.getByText(/3 targets, 1 account/)).toBeTruthy();
+  expect(screen.getByLabelText<HTMLInputElement>(/Hidden directories/).disabled).toBe(true);
+  await click("Edit scope");
+  await click("Remove account 1");
+  await click("Save scope");
+  expect(backend.saveScope).toHaveBeenLastCalledWith("acme", "acme.example", expect.objectContaining({ credentials: [] }));
+});
+
+it("keeps the scope entered before the target, and saves it when the scan starts", async () => {
+  const { backend } = await openApp();
+  await click("Add a scope");
+  type("Out of scope", "status.acme.example");
+  await click("Save scope");
+  expect(backend.saveScope).not.toHaveBeenCalled();
+  type("Target", "acme.example");
+  await click("Start scan");
+  expect(backend.saveScope).toHaveBeenCalledWith("acme", "acme.example", expect.objectContaining({ outOfScope: ["status.acme.example"] }));
+  expect(backend.startScan).toHaveBeenCalled();
+});
+
+it("does not start a scan whose scope could not be saved", async () => {
+  const { backend } = await openApp({ backend: { saveScope: () => Promise.reject("Disk full") } });
+  await click("Add a scope");
+  type("Out of scope", "status.acme.example");
+  await click("Save scope");
+  type("Target", "acme.example");
+  await click("Start scan");
+  expect(screen.getByRole("alert").textContent).toBe("Disk full");
+  expect(backend.startScan).not.toHaveBeenCalled();
+});
+
+it("runs the standard scan when the target has a scope", async () => {
+  const listScopes = async () => [{ client: "acme", target: "acme.example", scope: mock.scope }];
+  await openApp({ backend: { listScopes, readSettings: async () => ({ ...mock.settings, ai: true, openaiKey: true }) } });
+  expect(screen.getByText(/ChatGPT will run/)).toBeTruthy();
+  type("Target", "acme.example");
+  expect(screen.getByText(/ChatGPT could leave it/)).toBeTruthy();
+});
+
+it("shows the scope of a report", () => {
+  render(<BackendContext value={createSampleBackend()}><ReportView report={mock.reports[0]} onBack={() => {}} onAgain={() => {}} /></BackendContext>);
+  fireEvent.click(screen.getByRole("tab", { name: "Scope" }));
+  expect(screen.getByText("Signed in")).toBeTruthy();
+  expect(screen.getByText("Load tests")).toBeTruthy();
 });

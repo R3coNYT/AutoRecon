@@ -6,8 +6,10 @@ def detect_login_forms(pages, timeout: int):
     for p in pages:
         url = p["url"]
         try:
-            r = requests.get(url, timeout=timeout, headers={"User-Agent": "ReconAudit/1.0"})
-            soup = BeautifulSoup(r.text, "html.parser")
+            html = p.get("html")
+            if html is None:
+                html = requests.get(url, timeout=timeout, headers={"User-Agent": "ReconAudit/1.0"}).text
+            soup = BeautifulSoup(html, "html.parser")
             for form in soup.find_all("form"):
                 inputs = form.find_all("input")
                 types = [i.get("type", "").lower() for i in inputs]

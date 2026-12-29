@@ -10,6 +10,9 @@ __pycache__/
 output/
 results/
 
+# Scopes of the targets, with passwords
+/scopes/
+
 # Engine state (locks, updates, programs that use it)
 .locks/
 .update/

@@ -2,7 +2,7 @@ import type { Backend } from "./backend";
 import * as mock from "./mock";
 import { reports } from "./mock";
 import { simulateScan } from "./simulator";
-import type { EngineEvent, EngineStatus, JobEvent, JobRequest, SetupStep } from "./types";
+import type { EngineEvent, EngineStatus, JobEvent, JobRequest, SavedScope, SetupStep } from "./types";
 
 /** Stands in for the shell in a browser. */
 export function createSampleBackend(): Backend {
@@ -11,6 +11,7 @@ export function createSampleBackend(): Backend {
   let sendJob: (event: JobEvent) => void = () => {};
   let jobTimer: ReturnType<typeof setInterval>;
   let { settings, tools, maps } = mock;
+  let scopes: SavedScope[] = [];
   // ?engine=missing, outdated or incomplete shows the other states
   let engine = (new URLSearchParams(location.search).get("engine") ?? "current") as EngineStatus["state"];
   let stopSetup = () => {};
@@ -59,6 +60,12 @@ export function createSampleBackend(): Backend {
     openItem: async () => {
       throw new Error("Sample data has no real file.");
     },
+    listScopes: async () => scopes,
+    saveScope: async (client, target, scope) => {
+      const credentials = scope.credentials.map(({ url, login }) => ({ url, login }));
+      return (scopes = [...scopes.filter((s) => s.client !== client || s.target !== target), { client, target, scope: { ...scope, credentials } }]);
+    },
+    parseScope: async () => mock.scope,
     startScan: async (request) => {
       stop = simulateScan(request, (event) => send(event));
     },

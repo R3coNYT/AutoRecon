@@ -8,6 +8,8 @@ import logging
 import requests
 from urllib.parse import urljoin, urlparse
 
+from bs4 import BeautifulSoup
+
 log = logging.getLogger("recon-audit")
 UA = {"User-Agent": "ReconAudit/1.0"}
 
@@ -25,7 +27,10 @@ SECRET_PATTERNS = [
     ("Stripe Key",          r"(?:r|s)k_(?:live|test)_[0-9a-zA-Z]{24}"),
     ("Slack Token",         r"xox[baprs]-[0-9]{10,12}-[0-9]{10,12}-[a-zA-Z0-9]{24}"),
     ("Twilio SID",          r"AC[a-z0-9]{32}"),
-    ("Internal Endpoint",   r"(?:https?://)?(?:internal|admin|dev|staging|localhost|127\.0\.0\.\d|192\.168\.\d+\.\d|10\.\d+\.\d+\.\d)"),
+    # A whole address: "admin" or "dev" alone are ordinary words
+    ("Internal Endpoint",   r"https?://(?:localhost|127(?:\.\d{1,3}){3}|10(?:\.\d{1,3}){3}|192\.168(?:\.\d{1,3}){2}"
+                            r"|172\.(?:1[6-9]|2\d|3[01])(?:\.\d{1,3}){2}|[a-z0-9.-]+\.(?:internal|intranet|local|lan|corp))"
+                            r"(?![\w.-])[^\s\"'<>`)]*"),
 ]
 
 SKIP_PATTERNS = [
@@ -38,12 +43,13 @@ SKIP_PATTERNS = [
 ]
 
 
-def _fetch_js_urls_from_page(url: str, timeout: int) -> list:
-    """Fetch a page and collect same-origin <script src=...> URLs."""
+def _script_urls(page: dict, timeout: int) -> list:
+    """Same-origin <script src=...> URLs of a page."""
     try:
-        from bs4 import BeautifulSoup
-        r = requests.get(url, timeout=timeout, headers=UA, allow_redirects=True)
-        soup = BeautifulSoup(r.text, "html.parser")
+        url, html = page["url"], page.get("html")
+        if html is None:
+            html = requests.get(url, timeout=timeout, headers=UA).text
+        soup = BeautifulSoup(html, "html.parser")
         origin = urlparse(url).netloc
         return [
             urljoin(url, tag["src"])
@@ -73,28 +79,26 @@ def _scan_content(content: str, source_url: str) -> list:
     return findings
 
 
-def scan_js_secrets(pages: list, timeout: int = 8) -> list:
-    """
-    Scan JS files linked from crawled pages for secrets.
-    Returns deduplicated list of findings.
-    """
-    scanned = set()
-    all_findings = []
-
+def load_scripts(pages: list, timeout: int = 8) -> dict:
+    """Content of the scripts that the pages load from their own site, by address."""
+    scripts, asked = {}, set()
     for page in pages[:50]:
-        page_url = page.get("url", "")
-        if not page_url:
-            continue
-        for js_url in _fetch_js_urls_from_page(page_url, timeout)[:20]:
-            if js_url in scanned:
+        for url in _script_urls(page, timeout)[:20]:
+            if url in asked:
                 continue
-            scanned.add(js_url)
+            asked.add(url)
             try:
-                r = requests.get(js_url, timeout=timeout, headers=UA)
-                if r.status_code == 200 and len(r.text) < 2_000_000:
-                    all_findings.extend(_scan_content(r.text, js_url))
-            except Exception:
-                pass
+                r = requests.get(url, timeout=timeout, headers=UA)
+                if r.status_code == 200 and len(r.content) < 2_000_000:
+                    scripts[url] = r.text
+            except requests.RequestException:
+                continue
+    return scripts
+
+
+def scan_js_secrets(scripts: dict) -> list:
+    """What looks like a secret in the scripts of load_scripts(), once each."""
+    all_findings = [finding for url, content in scripts.items() for finding in _scan_content(content, url)]
 
     # Deduplicate by (type, match prefix)
     seen = set()

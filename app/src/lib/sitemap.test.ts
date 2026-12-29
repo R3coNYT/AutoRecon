@@ -18,6 +18,7 @@ it("joins what every step found, one line per address", () => {
     { url: "https://a.example/x", status: 200, about: "X", found: ["link", "sitemap"] },
   ]);
   expect(siteMap({ pages: null })).toEqual([]);
+  expect(siteMap({ pages: [{ url: "https://a.example/me", found: "scope", login: "demo" }] })[0].found).toEqual(["scope", "account"]);
 });
 
 it("keeps the worst state of a check that ran on several addresses", () => {

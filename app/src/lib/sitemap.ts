@@ -29,8 +29,10 @@ export function siteMap(host: HostReport): Address[] {
   };
   const to = (url?: string | null) => (url ? `Redirects to ${url}` : "");
 
-  for (const page of [...(host.pages ?? []), ...(host.web_files ?? [])])
+  for (const page of [...(host.pages ?? []), ...(host.web_files ?? [])]) {
     add(page.url, page.found ?? "link", page.status, page.title || to(page.redirects_to) || page.type);
+    if (page.login) add(page.url, "account");
+  }
   for (const page of host.httpx ?? []) add(page.url, "start", page.status_code, page.title);
   for (const hit of host.dir_bruteforce ?? []) add(hit.url, "directory search", hit.status, to(hit.redirect));
   for (const url of host.robots_sitemap?.sitemap_urls ?? []) add(url, "sitemap");

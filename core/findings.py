@@ -32,6 +32,9 @@ ADVICE = {
     "Cloud storage": (
         "Anyone can list or read this storage space.",
         "Make the storage private, then check what it held and who read it."),
+    "Abandoned storage": (
+        "The site still points to a storage space that no longer exists. Someone else can create it and serve their own files.",
+        "Create the storage space again under your account, or remove every reference to it."),
     "Token": (
         "A session token (JWT) has weak protection.",
         "Sign tokens with a long random secret or a key pair, give them a short life, and keep private data out of them."),
@@ -134,12 +137,17 @@ def collect(host: dict) -> list[dict]:
     for f in _list(host.get("dom_xss")):
         add("high", "DOM XSS", f"Code run by the page ({f.get('context') or 'unknown source'})", f.get("url"), f.get("payload"))
 
+    # One answer per header or version: joined for each address
+    templates = {}
     for f in _list(host.get("nuclei")):
-        info = _dict(f.get("info"))
-        name = info.get("name") or f.get("template-id") or "Unnamed check"
-        if f.get("matcher-name"):
-            name = f"{name} ({f['matcher-name']})"
-        extracted = ", ".join(map(str, f.get("extracted-results") or []))
+        name = _dict(f.get("info")).get("name") or f.get("template-id") or "Unnamed check"
+        templates.setdefault((name, f.get("matched-at") or f.get("url")), []).append(f)
+    for (name, _), same in templates.items():
+        f, info = same[0], _dict(same[0].get("info"))
+        matched = list(dict.fromkeys(str(one["matcher-name"]) for one in same if one.get("matcher-name")))
+        if matched:
+            name = f"{name} ({', '.join(matched)})"
+        extracted = ", ".join(dict.fromkeys(str(value) for one in same for value in one.get("extracted-results") or []))
         text = " ".join(str(info.get("description") or "").split())
         references = info.get("reference") or []
         add(_severity(info.get("severity"), "info"), "Known vulnerability", name, f.get("matched-at") or f.get("url"),
@@ -180,12 +188,15 @@ def collect(host: dict) -> list[dict]:
                 f"{port['port']}/{port.get('proto') or 'tcp'}", port.get("version_raw") or port.get("product"))
 
     for f in _list(host.get("cloud_buckets")):
-        # A private storage with a guessed name can belong to anyone
-        if f.get("public"):
-            add("high" if f.get("source") == "page_reference" else "medium", "Cloud storage",
-                f"Public storage “{f.get('bucket_name') or '?'}”", f.get("url"),
-                "" if f.get("source") == "page_reference" else "Found by guessing names: check that it belongs to the target.",
-                confirmed=f.get("source") == "page_reference")
+        # Before the engine 1.2, names were guessed without any proof that they belong to the target
+        used = f.get("source") == "page_reference"
+        own = f.get("own", used)
+        place = f"Used by {f['found_in']}" if f.get("found_in") else ""
+        if f.get("missing"):
+            add("high", "Abandoned storage", f"Storage “{f.get('bucket_name') or '?'}” no longer exists", f.get("url"), place, confirmed=False)
+        elif f.get("public") and (own or used):
+            add("high" if own else "medium", "Cloud storage", f"Public storage “{f.get('bucket_name') or '?'}”", f.get("url"),
+                place + ("" if own else ". Its name does not tell who owns it."), confirmed=own)
 
     for f in _list(host.get("jwt_findings")):
         if f.get("issues"):
@@ -259,6 +270,8 @@ def site_map(host: dict) -> list[dict]:
     for page in _list(host.get("pages")) + _list(host.get("web_files")):
         add(page.get("url"), page.get("found") or "link", status=page.get("status"), title=page.get("title"),
             len=page.get("len"), type=page.get("type"), redirects_to=page.get("redirects_to"))
+        if page.get("login"):
+            add(page.get("url"), "account")
     for page in _list(host.get("httpx")):
         add(page.get("url"), "start", status=page.get("status_code"), title=page.get("title"), len=page.get("content_length"))
     for hit in _list(host.get("dir_bruteforce")):
