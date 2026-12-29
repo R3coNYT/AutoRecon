@@ -367,6 +367,8 @@ Optional crawling allows:
 - login form detection
 - application surface analysis
 
+Every address found is in the report, with its status, its title and how it was found: a link, the sitemap, `robots.txt` or the directory search.
+
 ---
 
 ## Vulnerability Detection
@@ -427,7 +429,7 @@ results/
 Reports generated:
 
 - JSON report → full structured data
-- PDF report → pentest-style report
+- PDF report → summary, what to fix first, findings with their fix, then for each host its ports, pages found, screenshots, certificate, DNS and the checks that did not run
 
 ---
 

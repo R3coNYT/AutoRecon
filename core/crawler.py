@@ -1,37 +1,110 @@
-from bs4 import BeautifulSoup
-from urllib.parse import urljoin, urlparse
-import requests
+"""Visit the pages of a site, from its links, sitemap and robots.txt."""
 from collections import deque
+from urllib.parse import urljoin, urlsplit, urlunsplit
 
-def crawl_site(base_url: str, depth: int, max_pages: int, timeout: int):
-    visited = set()
-    pages = []
-    q = deque([(base_url, 0)])
+import requests
+from bs4 import BeautifulSoup
 
-    base_netloc = urlparse(base_url).netloc
+UA = {"User-Agent": "ReconAudit/1.0"}
+MAX_PAGE_BYTES = 5_000_000
+# Links of these tags lead to other pages or documents
+LINKS = {"a": "href", "area": "href", "iframe": "src", "frame": "src"}
 
-    while q and len(pages) < max_pages:
-        url, d = q.popleft()
-        if url in visited or d > depth:
-            continue
-        visited.add(url)
 
+def normalize(url: str) -> str:
+    """The same address written in one way: no fragment, no default port, lower case host."""
+    parts = urlsplit(url.strip())
+    scheme, host = parts.scheme.lower(), (parts.hostname or "")
+    if ":" in host:
+        host = f"[{host}]"
+    port = parts.port
+    if port and port != {"http": 80, "https": 443}.get(scheme):
+        host = f"{host}:{port}"
+    return urlunsplit((scheme, host, parts.path or "/", parts.query, ""))
+
+
+def _origin(url: str) -> str:
+    return urlsplit(url).netloc
+
+
+def crawl_site(base_url: str, depth: int, max_pages: int, timeout: int, seeds: dict = None, seen: set = None) -> dict:
+    """
+    seeds: other addresses to visit, with where they come from ("sitemap", "robots.txt").
+    seen: addresses already visited, shared between the web ports of a host.
+
+    Returns:
+      pages        HTML pages: url, status, len, title, found (start, link, sitemap, robots.txt), from
+      files        other answers: documents (type, len) and redirects to other sites (redirects_to)
+      not_visited  addresses of the site left aside because of depth or max_pages
+    """
+    seen = set() if seen is None else seen
+    base = normalize(base_url)
+    origin = _origin(base)
+    pages, files, skipped = [], [], {}
+    queue = deque([(base, 0, "start", None)])
+    queued = {base}
+
+    def add(url, level, found, source):
         try:
-            r = requests.get(url, timeout=timeout, allow_redirects=True, headers={"User-Agent": "ReconAudit/1.0"})
-            ct = r.headers.get("Content-Type", "")
-            if "text/html" not in ct:
-                continue
+            url = normalize(url)
+        except ValueError:
+            return
+        if urlsplit(url).scheme not in ("http", "https") or _origin(url) != origin or url in queued or url in seen:
+            return
+        if level > depth:
+            skipped.setdefault(url)
+            return
+        queued.add(url)
+        queue.append((url, level, found, source))
 
-            pages.append({"url": r.url, "status": r.status_code, "len": len(r.text)})
+    for seed, found in (seeds or {}).items():
+        add(seed, min(1, depth), found, None)
 
-            soup = BeautifulSoup(r.text, "html.parser")
-            for a in soup.find_all("a", href=True):
-                nxt = urljoin(r.url, a["href"])
-                p = urlparse(nxt)
-                if p.scheme in ("http", "https") and p.netloc == base_netloc:
-                    q.append((nxt.split("#")[0], d + 1))
-
-        except Exception:
+    while queue and len(pages) < max_pages:
+        url, level, found, source = queue.popleft()
+        if url in seen:
+            continue
+        seen.add(url)
+        try:
+            with requests.get(url, timeout=timeout, headers=UA, stream=True) as r:
+                kind = r.headers.get("Content-Type", "").split(";")[0].strip().lower()
+                size = r.headers.get("Content-Length", "")
+                final = normalize(r.url)
+                entry = {"url": final, "status": r.status_code, "found": found}
+                if source:
+                    entry["from"] = source
+                if _origin(final) != origin:
+                    # Another site: out of scope
+                    files.append({**entry, "url": url, "status": r.history[0].status_code if r.history else r.status_code,
+                                  "redirects_to": r.url})
+                    continue
+                if final != url:
+                    if final in seen:
+                        continue
+                    seen.add(final)
+                if "html" not in kind:
+                    files.append({**entry, "type": kind, "len": int(size) if size.isdigit() else None})
+                    continue
+                body = b""
+                for chunk in r.iter_content(65536):
+                    body += chunk
+                    if len(body) > MAX_PAGE_BYTES:
+                        break
+                encoding = r.encoding if "charset" in r.headers.get("Content-Type", "").lower() else None
+        except (requests.RequestException, ValueError):
             continue
 
-    return pages
+        soup = BeautifulSoup(body, "html.parser", from_encoding=encoding)
+        title = " ".join(soup.title.get_text().split())[:200] if soup.title else ""
+        pages.append({**entry, "len": len(body), "title": title})
+        for tag in soup.find_all(list(LINKS)):
+            target = tag.get(LINKS[tag.name])
+            if target:
+                try:
+                    add(urljoin(final, target), level + 1, "link", final)
+                except ValueError:
+                    continue
+
+    left = [url for url, *_ in queue] + list(skipped)
+    return {"pages": pages, "files": files,
+            "not_visited": [url for url in dict.fromkeys(left) if url not in seen][:1000]}

@@ -13,7 +13,7 @@ describe("collectFindings", () => {
       nuclei: [{ info: { name: "Exposed panel", severity: "info" }, "matched-at": "http://a" }],
       sqli_findings: [{ url: "http://a", parameter: "id" }],
     });
-    expect(findings.map((f) => f.severity)).toEqual(["high", "medium", "info"]);
+    expect(findings.map((f) => f.severity)).toEqual(["critical", "medium", "info"]);
   });
 
   it("reads what older reports and the other checks contain", () => {
@@ -24,7 +24,7 @@ describe("collectFindings", () => {
       dns_audit: { zone_transfer: { warning: null }, email_security: { spf: { warning: "No SPF" }, dkim: null } },
       jwt_findings: [{ source: "header", issues: ["Never expires"], severity: "MEDIUM" }],
       dom_xss: [{ url: "http://a", context: "param:q" }],
-      cloud_buckets: [{ url: "http://b", public: true, severity: "HIGH" }],
+      cloud_buckets: [{ url: "http://b", public: true, source: "page_reference" }, { url: "http://c", public: false }],
       shodan: { "192.0.2.1": { vulns: ["CVE-2000-0003", "CVE-2000-0004"] } },
     });
     expect(findings.map((f) => `${f.severity} ${f.source}`)).toEqual([
@@ -32,8 +32,8 @@ describe("collectFindings", () => {
       "high DOM XSS",
       "high Exposed service",
       "high Cloud bucket",
-      "medium Subdomain takeover",
       "medium JWT",
+      "low Subdomain takeover",
       "low Email security",
       "info Shodan",
     ]);
@@ -47,8 +47,22 @@ describe("collectFindings", () => {
     expect(collectFindings({ nuclei: [{ info: { name: "x", severity: "weird" } }] })[0].severity).toBe("info");
   });
 
-  it("flags a CVE whose version was not confirmed", () => {
-    expect(collectFindings({ cves: [{ id: "CVE-2000-0002", confirmed: false }] })[0].confirmed).toBe(false);
+  it("lowers a CVE whose version was not confirmed, like the PDF", () => {
+    const [finding] = collectFindings({ cves: [{ id: "CVE-2000-0002", cvss_score: 9.8, confirmed: false }] });
+    expect([finding.severity, finding.confirmed]).toEqual(["medium", false]);
+  });
+
+  it("reports weak settings of a site and its certificate", () => {
+    const findings = collectFindings({
+      nmap_structured: { open_ports: [{ port: 3306, proto: "tcp", service: "mysql" }] },
+      tls: { trusted: false, trust_error: "self-signed" },
+      security_headers: { missing: [{ header: "A" }, { header: "B" }] },
+      cookies: [{ name: "s", missing_flags: ["Secure"], severity: "HIGH" }, { name: "ok", missing_flags: [] }],
+      http: [{ final_url: "http://a/", status: 200 }, { final_url: "https://a/", status: 200 }],
+    });
+    expect(findings.map((f) => `${f.severity} ${f.source}`)).toEqual([
+      "medium Sensitive port", "medium Certificate", "medium Cookie", "low Security header", "low No encryption",
+    ]);
   });
 });
 

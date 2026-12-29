@@ -23,7 +23,7 @@ def compute_risk_score(sub_report: dict):
     hit = sorted(open_port_nums.intersection(sensitive))
     if hit:
         score += 25
-        reasons.append(f"Sensitive ports exposed: {hit}")
+        reasons.append(f"Sensitive ports exposed: {', '.join(map(str, hit))}")
 
     for p in open_ports:
         product = p.get("product")
@@ -154,10 +154,10 @@ def compute_risk_score(sub_report: dict):
         score += 20
         reasons.append("DNS zone transfer (AXFR) allowed")
     email_sec = dns.get("email_security", {}) or {}
-    if not email_sec.get("spf", {}).get("present"):
+    if email_sec and not email_sec.get("spf", {}).get("present"):
         score += 5
         reasons.append("No SPF record — email spoofing possible")
-    if not email_sec.get("dmarc", {}).get("present"):
+    if email_sec and not email_sec.get("dmarc", {}).get("present"):
         score += 5
         reasons.append("No DMARC record — email spoofing possible")
 
@@ -230,6 +230,27 @@ def compute_risk_score(sub_report: dict):
         reasons.append(f"{len(dom_xss)} DOM XSS finding(s) confirmed via Playwright")
 
     # =========================
+    # 17) Injections and known vulnerabilities
+    # =========================
+    sqli = sub_report.get("sqli_findings", []) or []
+    if sqli:
+        score += 60
+        reasons.append(f"{len(sqli)} SQL injection(s) confirmed by sqlmap")
+    xss = sub_report.get("xss_findings", []) or []
+    if xss:
+        score += 20
+        reasons.append(f"{len(xss)} potential reflected XSS")
+    found = [str((n.get("info") or {}).get("severity")).lower() for n in sub_report.get("nuclei", []) or []]
+    for severity, points in (("critical", 40), ("high", 25), ("medium", 10)):
+        if severity in found:
+            score += points
+            reasons.append(f"Nuclei: {found.count(severity)} {severity} finding(s)")
+            break
+    if tls.get("trusted") is False and not tls.get("cert_expired"):
+        score += 5
+        reasons.append("TLS certificate not trusted by browsers")
+
+    # =========================
     # Final score & classification
     # =========================
     score = max(0, min(100, score))
@@ -239,4 +260,4 @@ def compute_risk_score(sub_report: dict):
     else:
         level = "LOW" if score < 25 else "MEDIUM" if score < 60 else "HIGH"
 
-    return {"score": score, "level": level, "reasons": reasons, "version_unknown": potential_flag}
+    return {"score": score, "level": level, "reasons": list(dict.fromkeys(reasons)), "version_unknown": potential_flag}

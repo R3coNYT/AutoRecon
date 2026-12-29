@@ -72,10 +72,12 @@ def test_report_name_and_images(folder, monkeypatch):
     from core import report_pdf
     Image.new("RGB", (4000, 10), "red").save(folder / "photo.jpg")
     settings.set_image("logo", str(folder / "photo.jpg"))
-    settings.save_settings({"name": " Société\nExemple "})
+    assert settings.save_settings({"name": " Société\nExemple "})["images"]["logo"].startswith("data:image/png;base64,")
     monkeypatch.setattr(report_pdf, "__file__", str(folder / "core" / "report_pdf.py"))
     logo, sign, name = report_pdf._load_personalization()
     assert (logo, sign, name) == (folder / "personalize_pdf" / "logo.png", None, "Société Exemple")
+    (folder / "personalize_pdf" / "sign.png").write_text("not an image")
+    assert settings.read_settings()["images"]["sign"] is True  # there, but it cannot be shown
     (folder / "fake.png").write_text("not an image")
     with pytest.raises(ValueError):
         settings.set_image("logo", str(folder / "fake.png"))

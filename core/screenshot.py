@@ -1,18 +1,24 @@
 """Web service screenshots using gowitness."""
 
-import subprocess
-import shutil
+import json
 import logging
+import shutil
+import threading
 from pathlib import Path
 
+from core.proc import run_tool
+
 log = logging.getLogger("recon-audit")
+_running = threading.Semaphore(2)  # each one starts a browser
 
 
-def run_screenshots(urls: list, output_dir: Path, timeout: int = 20) -> list:
+def run_screenshots(urls: list, base_dir: Path, name: str, timeout: int = 20, problem=None) -> list:
     """
-    Capture screenshots for a list of URLs using gowitness.
-    Returns list of {url, screenshot_path} dicts.
+    Capture the given URLs into base_dir/screenshots/<name>/.
+    Returns a list of {url, title, status, screenshot_path}, where the path is relative to base_dir.
+    problem(reason) is called when captures are missing.
     """
+    problem = problem or (lambda reason: None)
     gowitness = shutil.which("gowitness")
     if not gowitness:
         log.info("gowitness not found — screenshots skipped")
@@ -20,30 +26,38 @@ def run_screenshots(urls: list, output_dir: Path, timeout: int = 20) -> list:
     if not urls:
         return []
 
-    screenshots_dir = output_dir / "screenshots"
-    screenshots_dir.mkdir(parents=True, exist_ok=True)
+    folder = base_dir / "screenshots" / name
+    folder.mkdir(parents=True, exist_ok=True)
+    index = folder / "captures.jsonl"
+    index.unlink(missing_ok=True)
 
-    url_file = output_dir / "screenshot_targets.txt"
-    with open(url_file, "w") as f:
-        f.write("\n".join(urls))
-
-    cmd = [
-        gowitness, "file",
-        "-f", str(url_file),
-        "--screenshot-path", str(screenshots_dir),
-        "--timeout", str(timeout),
-        "--disable-db",
-    ]
-
+    # "scan file" and its index came with gowitness 3
+    cmd = [gowitness, "scan", "file", "-f", "-", "-s", str(folder), "-T", str(timeout),
+           "--write-jsonl", "--write-jsonl-file", str(index)]
     try:
-        subprocess.run(
-            cmd, capture_output=True, text=True,
-            timeout=timeout * max(len(urls), 1) + 30,
-        )
-    except subprocess.TimeoutExpired:
-        log.warning("gowitness timed out")
-    except Exception as e:
-        log.warning("gowitness error: %s", e)
+        with _running:
+            result = run_tool(cmd, timeout * len(urls) + 30, "\n".join(urls) + "\n")
+    except OSError as e:
+        log.warning("gowitness could not start: %s", e)
+        problem(f"gowitness could not start: {e}")
+        return []
 
-    all_pngs = sorted(screenshots_dir.glob("*.png"))
-    return [{"screenshot_path": str(p), "url": ""} for p in all_pngs]
+    shots = []
+    for line in index.read_text(encoding="utf-8", errors="replace").splitlines() if index.exists() else []:
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        file = folder / Path(entry.get("file_name") or "missing").name
+        if not entry.get("failed") and file.is_file():
+            shots.append({"url": entry.get("url", ""), "title": entry.get("title", ""),
+                          "status": entry.get("response_code"),
+                          "screenshot_path": file.relative_to(base_dir).as_posix()})
+    index.unlink(missing_ok=True)
+
+    if result.code:
+        log.warning("gowitness failed: %s", result.last_error())
+        problem(result.last_error())
+    elif len(shots) < len(urls):
+        problem(f"{len(urls) - len(shots)} of {len(urls)} pages could not be captured")
+    return shots

@@ -14,9 +14,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use setup::{Setup, Sources};
 use std::collections::BTreeMap;
+use std::sync::Mutex;
 use std::time::Duration;
 use tauri::ipc::Channel;
-use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
+use tauri::window::{ProgressBarState, ProgressBarStatus};
+use tauri::{AppHandle, Emitter, Manager, State, UserAttentionType, WindowEvent};
 use tauri_plugin_dialog::DialogExt;
 
 #[derive(Deserialize, Serialize)]
@@ -169,10 +171,40 @@ async fn start_scan(engine: State<'_, Engine>, scan: State<'_, Scan>, request: S
 }
 
 #[tauri::command]
-fn watch_scan(scan: State<Scan>, channel: Channel<Value>) {
+fn watch_scan(app: AppHandle, scan: State<Scan>, channel: Channel<Value>) {
+    let target = Mutex::new(String::new());
     scan.watch(Box::new(move |event| {
+        if let (Some(window), Ok(mut target)) = (app.get_webview_window("main"), target.lock()) {
+            if let Some(name) = event["request"]["target"].as_str() {
+                *target = name.into();
+            }
+            if let Some((title, running)) = announcement(event, &target) {
+                // Nothing here may wait for the interface thread, which may be waiting for the scan
+                let status = if running { ProgressBarStatus::Indeterminate } else { ProgressBarStatus::None };
+                let _ = window.set_title(&title);
+                let _ = window.set_progress_bar(ProgressBarState { status: Some(status), progress: None });
+                if !running {
+                    // Does nothing when the window is already in front
+                    let _ = window.request_user_attention(Some(UserAttentionType::Informational));
+                }
+            }
+        }
         let _ = channel.send(event.clone());
     }));
+}
+
+/// Title of the window when a scan starts or ends, and whether it is running.
+fn announcement(event: &Value, target: &str) -> Option<(String, bool)> {
+    let (text, running) = match (event["type"].as_str()?, event["state"].as_str()) {
+        ("requested", _) => ("Scanning", true),
+        ("finished", Some("completed")) => ("Scan completed:", false),
+        ("finished", Some("cancelled")) => ("Scan stopped:", false),
+        ("finished", Some("no_hosts")) => ("No host found:", false),
+        ("finished", _) => ("Scan failed:", false),
+        ("lost", _) => ("Scan ended:", false),
+        _ => return None,
+    };
+    Some((format!("{text} {target} - AutoRecon"), running))
 }
 
 #[tauri::command]
@@ -352,6 +384,15 @@ mod tests {
         assert!(job(json!({ "action": "scan", "target": "a" })).is_err());
         assert!(job(json!({ "action": "install", "tool": "httpx", "url": "http://a" })).is_err());
         assert!(job(json!({ "action": "map", "client": "a", "target": "b" })).is_err(), "replacing is explicit");
+    }
+
+    #[test]
+    fn the_window_says_when_a_scan_starts_and_ends() {
+        let title = |event: Value| announcement(&event, "a.example");
+        assert_eq!(title(json!({ "type": "requested" })), Some(("Scanning a.example - AutoRecon".into(), true)));
+        let done = json!({ "type": "finished", "state": "completed" });
+        assert_eq!(title(done), Some(("Scan completed: a.example - AutoRecon".into(), false)));
+        assert!(title(json!({ "type": "step", "state": "done" })).is_none());
     }
 
     #[test]

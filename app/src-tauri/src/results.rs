@@ -7,7 +7,7 @@ use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 use std::{fs, io, thread};
 
-/// Fields of a host the interface shows. The others (page contents, raw outputs) can weigh megabytes.
+/// Fields of a host the interface shows. The others (raw outputs) can weigh megabytes.
 const HOST_FIELDS: [&str; 22] = [
     "resolved_ips",
     "nmap_structured",
@@ -31,6 +31,21 @@ const HOST_FIELDS: [&str; 22] = [
     "takeover",
     "service_checks",
     "cloud_buckets",
+];
+/// Those that only an open report shows: together, they are long in the list of every scan.
+const DETAIL_FIELDS: [&str; 12] = [
+    "pages",
+    "web_files",
+    "not_visited",
+    "dir_bruteforce",
+    "robots_sitemap",
+    "param_discovery",
+    "login_forms",
+    "screenshots",
+    "checks",
+    "theharvester",
+    "masscan",
+    "http",
 ];
 const MAX_TEXT: usize = 600;
 const MAX_FILES: usize = 5000;
@@ -73,12 +88,12 @@ pub fn list(results: &Path) -> Listing {
     let mut listing = Listing { clients: vec![], reports: vec![] };
     for first in folders(results) {
         if is_scan(&results.join(&first)) {
-            listing.reports.push(load(results, &first, None));
+            listing.reports.push(load(results, &first, None, false));
             continue;
         }
         for second in folders(&results.join(&first)) {
             if is_scan(&results.join(&first).join(&second)) {
-                listing.reports.push(load(results, &format!("{first}/{second}"), Some(first.clone())));
+                listing.reports.push(load(results, &format!("{first}/{second}"), Some(first.clone()), false));
             }
         }
         listing.clients.push(first);
@@ -89,7 +104,7 @@ pub fn list(results: &Path) -> Listing {
 pub fn read(results: &Path, id: &str) -> Result<Report, String> {
     let folder = resolve(results, id, None)?;
     let client = id.split_once('/').map(|(client, _)| client.to_string());
-    let mut report = load(results, id, client);
+    let mut report = load(results, id, client, true);
     collect_files(&folder, "", &mut report.files);
     report.files.sort_by_key(|file| (!file.name.starts_with("report."), file.name.contains('/'), file.name.clone()));
     Ok(report)
@@ -136,7 +151,7 @@ fn is_scan(folder: &Path) -> bool {
     ["report.json", "target.txt", "ai_scan", "logs/recon.log"].iter().any(|name| folder.join(name).exists())
 }
 
-fn load(results: &Path, id: &str, client: Option<String>) -> Report {
+fn load(results: &Path, id: &str, client: Option<String>, details: bool) -> Report {
     let folder = results.join(id);
     let (mut data, error) = match read_shared(&folder.join("report.json")) {
         Ok(text) => match serde_json::from_slice(&text) {
@@ -155,7 +170,7 @@ fn load(results: &Path, id: &str, client: Option<String>) -> Report {
         .unwrap_or_else(|| id.rsplit('/').next().unwrap_or(id).to_string());
     let generated_at = data.remove("generated_at").filter(Value::is_string).unwrap_or_else(|| modified(&folder));
     let hosts = match data.remove("subdomains") {
-        Some(Value::Object(hosts)) => hosts.into_iter().map(|(name, host)| (name, slim(host))).collect(),
+        Some(Value::Object(hosts)) => hosts.into_iter().map(|(name, host)| (name, slim(host, details))).collect(),
         _ => Map::new(),
     };
     Report {
@@ -191,10 +206,12 @@ fn modified(folder: &Path) -> Value {
         .map_or(Value::Null, |age| (age.as_millis() as u64).into())
 }
 
-fn slim(host: Value) -> Value {
+fn slim(host: Value, details: bool) -> Value {
     let Value::Object(mut host) = host else { return Value::Object(Map::new()) };
+    let details: &[&str] = if details { &DETAIL_FIELDS } else { &[] };
+    let fields = HOST_FIELDS.iter().chain(details);
     let mut kept: Map<String, Value> =
-        HOST_FIELDS.iter().filter_map(|field| Some((field.to_string(), host.remove(*field)?))).collect();
+        fields.filter_map(|field| Some((field.to_string(), host.remove(*field)?))).collect();
     if let Some(dns) = host.remove("dns_audit") {
         kept.insert("dns_audit".into(), dns);
     }
@@ -290,7 +307,9 @@ mod tests {
         write(dir.path(), "a/b/report.json", report("b", json!({ "h": host, "odd": null })));
         let report = read(dir.path(), "a/b").unwrap();
         let host = &report.hosts["h"];
-        assert!(host.get("pages").is_none() && host.get("nmap_raw").is_none());
+        assert_eq!(host["pages"], json!([{ "url": "x" }]));
+        assert!(host.get("nmap_raw").is_none());
+        assert!(list(dir.path()).reports[0].hosts["h"].get("pages").is_none());
         assert_eq!(host["takeover"]["warning"], "w");
         assert_eq!(host["nuclei"][0]["response"].as_str().unwrap().chars().count(), MAX_TEXT + 1);
         assert_eq!(host["shodan"], json!({ "192.0.2.1": { "vulns": ["CVE-2020-1"] } }));

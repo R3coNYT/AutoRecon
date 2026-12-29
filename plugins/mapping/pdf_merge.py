@@ -19,7 +19,7 @@ from reportlab.lib.units import cm
 from reportlab.pdfgen import canvas as rl_canvas
 
 from ui import draw_header, safe_ask, console
-from core.report_pdf import _load_personalization
+from core.report_pdf import PREPARED, draw_footer
 
 
 # ── Helpers ────────────────────────────────────────────────────────────────────
@@ -89,59 +89,23 @@ def find_recon_pdf_candidates(client_name: str, target_name: str) -> dict:
 
 
 def find_insert_index_before_author(recon_reader: PdfReader) -> int:
-    """Return the page index just before an 'Author' or signature page."""
-    needles = ["Author", "Analysis report prepared by"]
-    for i, page in enumerate(recon_reader.pages):
+    """Return the index of the signature page, which is at the end."""
+    for i in range(len(recon_reader.pages) - 1, 0, -1):
         try:
-            txt = page.extract_text() or ""
+            if PREPARED.lower() in " ".join((recon_reader.pages[i].extract_text() or "").split()).lower():
+                return i
         except Exception:
-            txt = ""
-        if any(n.lower() in txt.lower() for n in needles):
-            return i
+            continue
     return len(recon_reader.pages)
 
 
-def create_footer_overlay(page_number: int) -> PdfReader:
-    """Stamp a page-number + identity footer onto a PDF page overlay."""
+def create_footer_overlay(page_number: int, target: str = "") -> PdfReader:
+    """The footer of the report with a new page number, on a white band that hides the former one."""
     packet = BytesIO()
     c      = rl_canvas.Canvas(packet, pagesize=A4)
-    width, height = A4
-
-    if page_number > 1:
-        logo_path, sign_path, name = _load_personalization()
-
-        footer_y = 1.2 * cm
-        line_y   = 1.8 * cm
-
-        c.setFillColor(colors.white)
-        c.rect(0, 0, width, 2.5 * cm, fill=1, stroke=0)
-
-        c.setStrokeColor(colors.lightgrey)
-        c.setLineWidth(0.5)
-        c.line(2 * cm, line_y, width - 2 * cm, line_y)
-
-        if name:
-            c.setFont("Helvetica", 8)
-            c.setFillColor(colors.grey)
-            c.drawString(2 * cm, footer_y, name)
-
-        if logo_path:
-            try:
-                logo_w = logo_h = 0.9 * cm
-                c.drawImage(
-                    logo_path,
-                    (width / 2) - (logo_w / 2),
-                    footer_y - 0.5 * cm,
-                    width=logo_w, height=logo_h,
-                    preserveAspectRatio=True, mask="auto",
-                )
-            except Exception:
-                pass
-
-        c.setFont("Helvetica", 8)
-        c.setFillColor(colors.grey)
-        c.drawRightString(width - 2 * cm, footer_y, f"Page {page_number}")
-
+    c.setFillColor(colors.white)
+    c.rect(0, 0, A4[0], 1.8 * cm, fill=1, stroke=0)
+    draw_footer(c, page_number, target)
     c.showPage()
     c.save()
     packet.seek(0)
@@ -149,25 +113,17 @@ def create_footer_overlay(page_number: int) -> PdfReader:
 
 
 def _merge(recon_pdf: Path, mapping_pdf: Path) -> PdfWriter:
-    recon_reader   = PdfReader(str(recon_pdf))
-    mapping_reader = PdfReader(str(mapping_pdf))
-    insert_at      = find_insert_index_before_author(recon_reader)
+    recon_reader = PdfReader(str(recon_pdf))
+    insert_at    = find_insert_index_before_author(recon_reader)
+    target       = (recon_reader.metadata.subject if recon_reader.metadata else None) or ""
 
-    final_pages = (
-        list(recon_reader.pages[:insert_at])
-        + list(mapping_reader.pages)
-        + list(recon_reader.pages[insert_at:])
-    )
-
-    writer        = PdfWriter()
-    page_counter  = 1
-
-    for page in final_pages:
-        overlay_page = create_footer_overlay(page_counter).pages[0]
-        # pypdf 7 only merges into pages that belong to a writer
-        writer.add_page(page).merge_page(overlay_page)
-        page_counter += 1
-
+    # A copy of the report keeps its bookmarks and its links between pages
+    writer = PdfWriter(clone_from=recon_reader)
+    writer.merge(insert_at, str(mapping_pdf), import_outline=False)
+    writer.add_outline_item(title="Network map", page_number=insert_at)
+    # The pages before keep their number
+    for index in range(insert_at, len(writer.pages)):
+        writer.pages[index].merge_page(create_footer_overlay(index + 1, target).pages[0])
     return writer
 
 

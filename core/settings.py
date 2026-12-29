@@ -1,4 +1,5 @@
 """Settings kept in .env and personalize_pdf/. Shared by the CLI menu and the desktop app."""
+import base64
 import io
 import os
 import re
@@ -90,8 +91,24 @@ def read_settings() -> dict:
         "model": env.get("OPENAI_MODEL", "").strip() or DEFAULT_MODEL,
         "language": env.get("AI_REPORT_LANGUAGE", "").strip().lower() or "english",
         "name": name_file.read_text(encoding="utf-8-sig").strip() if name_file.exists() else "",
-        "images": {kind: any(PDF_DIR.glob(f"{kind}.*")) for kind in IMAGES},
+        "images": {kind: _preview(kind) for kind in IMAGES},
     }
+
+
+def _preview(kind: str) -> str | bool:
+    """A small copy of the image as a data URL. False without an image, True when it cannot be shown."""
+    source = next((path for path in sorted(PDF_DIR.glob(f"{kind}.*")) if path.suffix != ".tmp"), None)
+    if source is None:
+        return False
+    try:
+        from PIL import Image
+        with Image.open(source) as image:
+            image.thumbnail((480, 240))
+            small = io.BytesIO()
+            image.convert("RGBA").save(small, "PNG")
+    except Exception:
+        return True
+    return "data:image/png;base64," + base64.b64encode(small.getvalue()).decode()
 
 
 def save_settings(changes: dict) -> dict:

@@ -42,6 +42,18 @@ export interface Port {
   service: string;
   product?: string | null;
   version?: string | null;
+  scripts?: { name: string; output: string }[] | null;
+}
+
+/** A page or a file of a website, as the crawler saw it */
+export interface WebPage {
+  url: string;
+  status?: number | null;
+  title?: string | null;
+  type?: string | null;
+  redirects_to?: string | null;
+  /** start, link, sitemap or robots.txt */
+  found?: string;
 }
 
 /** One entry of `subdomains` in report.json. Old or partial reports may miss any field. */
@@ -65,7 +77,7 @@ export interface HostReport {
   xss_findings?: { url: string; parameter?: string; evidence?: string }[] | null;
   sqli_findings?: { url: string; parameter?: string; evidence?: string }[] | null;
   cors_findings?: { url: string; severity?: string; warning?: string }[] | null;
-  js_secrets?: { type: string; source: string }[] | null;
+  js_secrets?: { type: string; source: string; match?: string }[] | null;
   open_redirects?: { url: string; parameter?: string }[] | null;
   http_methods?: { url: string; method: string; severity?: string; warning?: string }[] | null;
   httpx?: { url: string; title?: string; status_code?: number; webserver?: string }[] | null;
@@ -78,14 +90,36 @@ export interface HostReport {
   jwt_findings?: { source?: string; issues?: string[]; severity?: string }[] | null;
   takeover?: { vulnerable?: boolean | "potential"; warning?: string; cname?: string | null } | null;
   service_checks?: Record<string, { warning?: string | null; note?: string } | null> | null;
-  cloud_buckets?: { url: string; public?: boolean; severity?: string }[] | null;
+  cloud_buckets?: { url: string; public?: boolean; bucket_name?: string; source?: string }[] | null;
   dns_audit?: {
     zone_transfer?: { warning?: string | null } | null;
     email_security?: Record<string, { warning?: string | null } | null> | null;
     wildcard?: { warning?: string | null } | null;
   } | null;
   shodan?: Record<string, { vulns?: string[] | null }> | null;
-  tls?: { protocol?: string; not_after?: string; cert_expired?: boolean | null; error?: string } | null;
+  tls?: {
+    protocol?: string;
+    not_after?: string;
+    cert_expired?: boolean | null;
+    trusted?: boolean | null;
+    trust_error?: string | null;
+    error?: string | null;
+  } | null;
+  /** From here, missing in the list of reports and in reports made before the engine 1.1 */
+  pages?: WebPage[] | null;
+  web_files?: WebPage[] | null;
+  not_visited?: string[] | null;
+  dir_bruteforce?: { url?: string; status?: number | null; redirect?: string | null }[] | null;
+  robots_sitemap?: { sitemap_urls?: string[] | null; disallowed_urls?: string[] | null } | null;
+  param_discovery?: { url: string; method?: string; parameters?: string[] | null }[] | null;
+  login_forms?: { page?: string; action?: string; method?: string }[] | null;
+  /** The path is inside the folder of the scan */
+  screenshots?: { url: string; title?: string | null; screenshot_path?: string | null }[] | null;
+  checks?: { name: string; state: string; reason?: string | null }[] | null;
+  theharvester?: { emails?: string[] | null; subdomains?: string[] | null } | null;
+  /** Ports by address */
+  masscan?: Record<string, number[]> | null;
+  http?: { final_url?: string; status?: number }[] | null;
 }
 
 export interface Report {
@@ -162,7 +196,8 @@ export interface Settings {
   language: string;
   /** On the cover of the PDF reports */
   name: string;
-  images: Record<ImageKind, boolean>;
+  /** A small copy as a data URL. False without an image, true when it cannot be shown. */
+  images: Record<ImageKind, string | boolean>;
 }
 
 /** An empty key removes the saved one. */

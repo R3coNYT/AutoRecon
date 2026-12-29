@@ -92,7 +92,7 @@ export function createSampleBackend(): Backend {
         shodanKey: shodanKey === undefined ? settings.shodanKey : !!shodanKey,
         openaiKey: openaiKey === undefined ? settings.openaiKey : !!openaiKey,
       }),
-    chooseImage: async (kind) => (settings = { ...settings, images: { ...settings.images, [kind]: true } }),
+    chooseImage: async (kind) => (settings = { ...settings, images: { ...settings.images, [kind]: mock.logoSample } }),
     listTools: async () => tools,
     listPlugins: async () => mock.plugins,
     listMaps: async () => maps,

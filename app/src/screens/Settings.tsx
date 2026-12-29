@@ -213,7 +213,15 @@ export function SettingsScreen(props: { settings: Settings; onSaved: (settings: 
             {(["logo", "sign"] as ImageKind[]).map((kind) => (
               <div className="file-row" key={kind}>
                 <span>{kind === "logo" ? "Logo" : "Signature"}</span>
-                <span className="muted">{settings.images[kind] ? "Added" : "None"}</span>
+                {typeof settings.images[kind] === "string" ? (
+                  <img
+                    className="preview"
+                    src={settings.images[kind]}
+                    alt={kind === "logo" ? "Current logo" : "Current signature"}
+                  />
+                ) : (
+                  <span className="muted">{settings.images[kind] ? "Added, but it cannot be shown" : "None"}</span>
+                )}
                 <button
                   type="button"
                   className="button small"

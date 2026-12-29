@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { CloseDialog } from "./components/CloseDialog";
+import { ScanToast } from "./components/ScanOutcome";
 import { Sidebar, type Screen } from "./components/Sidebar";
 import { message, useBackend } from "./lib/backend";
 import { isActive } from "./lib/scanState";
@@ -50,6 +51,13 @@ export function App() {
   const [toolsFailure, setToolsFailure] = useState<string | null>(null);
   const [theme, setTheme] = useState<Theme>(initialTheme);
   const active = isActive(scan);
+  /** The scan ended while another screen was open */
+  const [unseen, setUnseen] = useState(false);
+  const wasActive = useRef(false);
+  useEffect(() => {
+    if (active !== wasActive.current) setUnseen(!active && screen !== "scan");
+    wasActive.current = active;
+  }, [active, screen]);
 
   const refresh = useCallback(async () => {
     try {
@@ -111,11 +119,16 @@ export function App() {
   const go = (next: Screen) => {
     setOpenId(null);
     setScreen(next);
+    if (next === "scan") setUnseen(false);
     if (next !== "scan") void refresh();
   };
   const openReport = (id: string) => {
     setOpenId(id);
     setScreen("results");
+  };
+  const openScanReport = () => {
+    setUnseen(false);
+    openReport(reportId(scan.outputDir));
   };
   const scanAgain = (request: Partial<ScanRequest>) => {
     setDraft(request);
@@ -193,7 +206,7 @@ export function App() {
           <LiveScan
             scan={scan}
             onStop={() => void backend.stopScan()}
-            onReport={() => openReport(reportId(scan.outputDir))}
+            onReport={openScanReport}
             onAgain={() => scanAgain(scan.request ?? {})}
           />
         )}
@@ -241,6 +254,9 @@ export function App() {
           />
         )}
       </main>
+      {unseen && (
+        <ScanToast scan={scan} onReport={openScanReport} onShow={() => go("scan")} onClose={() => setUnseen(false)} />
+      )}
       <CloseDialog scanning={active} />
     </div>
   );
