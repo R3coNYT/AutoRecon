@@ -1,6 +1,6 @@
 [package]
 name = "autorecon-desktop"
-version = "0.3.1"
+version = "0.3.2"
 description = "AutoRecon desktop app"
 license = "MIT"
 edition = "2021"

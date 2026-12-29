@@ -128,6 +128,20 @@ def test_nuclei(answers, tmp_path):
     assert answers.reasons == ["flag provided but not defined: -x"]
 
 
+def test_nuclei_gets_more_time_for_more_addresses_or_a_lower_speed(monkeypatch):
+    seen = []
+    monkeypatch.setattr(nuclei_scan, "NUCLEI_TIMEOUT", 0)
+    monkeypatch.setattr(nuclei_scan, "run_tool", lambda cmd, timeout, targets: seen.append(timeout) or Result("", "", 0))
+    two, slow = ["http://a.example", "https://a.example"], ["-rate-limit", "30"]
+    nuclei_scan.run_nuclei(two[:1])
+    nuclei_scan.run_nuclei(two)
+    nuclei_scan.run_nuclei(two, limits=slow)
+    nuclei_scan.run_nuclei(two * 9, limits=slow)
+    monkeypatch.setattr(nuclei_scan, "NUCLEI_TIMEOUT", 60)
+    nuclei_scan.run_nuclei(two, limits=slow)
+    assert [seconds // 60 for seconds in seen] == [15, 30, 90, 180, 1]
+
+
 def test_screenshots(answers, tmp_path):
     def write(cmd):
         folder = tmp_path / "screenshots" / "a"
