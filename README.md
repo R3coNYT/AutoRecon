@@ -9,6 +9,7 @@ Use it **in a desktop app**, **in a terminal (CLI)**, or both.
 ![A scan in progress in the desktop app: each host, each step with its duration, and the log](docs/images/live-scan.png)
 
 - [The app in pictures](#-the-app-in-pictures)
+- [Features](#-features)
 - [CLI or desktop app?](#-cli-or-desktop-app)
 - [Installation](#-installation)
 - [Run AutoRecon](#-run-autorecon)
@@ -16,6 +17,7 @@ Use it **in a desktop app**, **in a terminal (CLI)**, or both.
 - [Scope of a target](#-scope-of-a-target)
 - [After the scan](#-after-the-scan)
 - [AI scan](#-ai-scan)
+- [What it finds, and what it misses](#what-it-finds-and-what-it-misses)
 - [Update](#-update)
 - [Uninstall](#-uninstall)
 
@@ -44,6 +46,7 @@ The targets, addresses and results below are invented.
 - IP / Domain / CIDR target support
 - Subdomain enumeration
 - Scope of a target: pages, accounts, exclusions and forbidden tests
+- Sign-in with a password, a cookie or a token, for sites with two-factor sign-in or SSO
 - AI scan with ChatGPT or Claude, which keeps to the scope
 - Service detection (Nmap)
 - HTTP probing
@@ -51,11 +54,12 @@ The targets, addresses and results below are invented.
 - WAF detection
 - TLS auditing
 - Web crawling
-- XSS, SQL injection, JWT and CORS checks, and Nuclei templates
+- XSS, SQL injection, open redirect, open folder, JWT and CORS checks, and Nuclei templates
 - Sites made of scripts (Angular, React, Vue): the addresses that only the scripts know are tested too
 - CVE lookup (NVD API), those used in real attacks first (CISA, EPSS)
 - Risk scoring
 - JSON & PDF reporting, with how to fix each type of finding
+- Checks that could not run, or not in full, are listed with the reason
 - Comparison with the previous scans of a target
 - Interrupted scans that can be finished later
 - Findings to confirm, set aside or annotate
@@ -548,6 +552,24 @@ A site made with Angular, React or Vue has almost no link in its pages. AutoReco
 
 ## Vulnerability Detection
 
+### Web checks
+
+| Looks for | How |
+|------|------|
+| Known vulnerabilities and exposed files | Nuclei templates |
+| SQL injection | sqlmap. The first 15 pages with parameters are tested thoroughly, the others faster |
+| Script injection (XSS) | In the answers of the site, and in a real browser for what its scripts do. This uses the Chromium of Playwright, or else Chrome or Edge |
+| Open folders | Folders that list their files to anyone |
+| Hidden pages and parameters | Directory search and parameter discovery |
+| Weak settings | Security headers, cookies, CORS, HTTP methods, open redirects, JWT |
+| Secrets | Keys and passwords left in the scripts |
+
+Under a scope, the tests it forbids are left out.
+
+### Checks that did not run in full
+
+A check that could not work must not look like a clean result. The report lists those that did not run, failed or were cut short, with the reason: a missing tool, a time limit, or a site that stopped answering meanwhile. When two scans are compared, their findings are **Not checked again** instead of **No longer found**.
+
 ### CVE lookup
 
 AutoRecon queries the **NVD API** using:
@@ -562,7 +584,12 @@ The CVEs are sorted by real danger: first those used in real attacks (list of th
 
 ### What it finds, and what it misses
 
-[docs/DETECTION.md](docs/DETECTION.md) shows what a scan finds on a site made vulnerable on purpose, what it misses and why.
+AutoRecon is measured on [OWASP Juice Shop](https://github.com/juice-shop/juice-shop), a site made vulnerable on purpose. The last scan found **7 of 11** known problems, with no wrong finding.
+
+- **The result changes from one scan to the next.** An SQL injection of this site was found in only 1 of the last 3 scans.
+- **Some problems need a person:** reading the data of someone else, or buying a negative quantity, for example.
+
+So a clean report does not prove that a site is safe. [docs/DETECTION.md](docs/DETECTION.md) lists what was found, what was missed and why.
 
 ---
 
@@ -601,10 +628,11 @@ AutoRecon organizes scans by:
 results/
  ├── client_name/
  │   ├── target_name/
- │   │   ├── report.json
- │   │   ├── report.pdf
- │   │   ├── nmap_*.txt
- │   │   └── scan data
+ │   │   ├── report.json     the full report
+ │   │   ├── report.pdf      if you asked for it
+ │   │   ├── review.json     your decisions about the findings
+ │   │   ├── backup/         the previous scans, one ZIP each
+ │   │   └── scan data       files of each tool, screenshots, logs
 ```
 
 Reports generated:
@@ -625,9 +653,9 @@ Recon Results
 This allows you to:
 
 - read the summary of a report in the terminal: hosts, what to fix first, checks that did not run
-- browse previous scans
-- open report folders
-- review past recon data
+- [sort the findings](#sort-the-findings) and read [how to fix them](#how-to-fix)
+- [compare two scans](#compare-two-scans) of a target
+- open [previous scans](#previous-scans), PDF reports and result folders
 
 ---
 
@@ -689,12 +717,14 @@ AutoRecon engine (core/, one per computer)
  │     ├── CMS detection
  │     ├── WAF detection
  │     ├── TLS auditing
- │     ├── Crawling
- │     └── CVE lookup
+ │     ├── Crawling, and addresses found in scripts
+ │     ├── Web checks (Nuclei, SQL injection, XSS, open folders...)
+ │     └── CVE lookup (NVD), sorted with CISA and EPSS
  │
  ├── Reporting
  │     ├── JSON report
- │     └── PDF report
+ │     ├── PDF report
+ │     └── Review: decisions, how to fix, comparison
  │
  └── Plugin System
 ```
@@ -706,7 +736,8 @@ AutoRecon engine (core/, one per computer)
 - Python
 - Nmap
 - Sublist3r
-- NVD API
+- Nuclei and sqlmap
+- NVD API, CISA list of exploited vulnerabilities, EPSS
 - Rich (CLI interface)
 - Questionary (interactive prompts)
 - Tauri, Rust and React (desktop app)
@@ -717,6 +748,7 @@ AutoRecon engine (core/, one per computer)
 
 - `core/`: the engine, used by the CLI and the app. **Raise `core/VERSION` whenever the engine changes**: this is how the app knows that an installed engine is too old.
 - `app/`: the desktop app (Tauri, Rust and React).
+- [docs/ROADMAP.md](docs/ROADMAP.md): what each version brought, and the ideas for the next ones.
 
 ```bash
 pip install -r requirements-dev.txt && python -m pytest    # engine

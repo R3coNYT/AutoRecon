@@ -15,7 +15,7 @@ Ideas to improve AutoRecon, the most useful first. An idea moves to **Done** wit
 - **Finish an interrupted scan.** The hosts already done are kept, and only the others are scanned.
 - **Sign in with a cookie or a token.** For sites with two-factor sign-in or SSO.
 - **Test sites made of scripts.** The addresses and the screens that only the scripts know are read and tested.
-- **Say when a site stops answering.** The checks made since then are marked as incomplete, instead of "nothing found".
+- **Say when a site stops answering.** The checks that ran meanwhile are marked as incomplete, instead of "nothing found".
 - **Measure the detection.** `tests/detection/measure.py` scans Juice Shop in a local container. The result is in [DETECTION.md](DETECTION.md).
 
 ## Next
@@ -30,5 +30,5 @@ Ideas to improve AutoRecon, the most useful first. An idea moves to **Done** wit
 
 ## Under the hood
 
-- **Split `core/orchestrator.py` by step.** It is over 1,200 lines, and every new check makes it longer.
+- **Split `core/orchestrator.py` by step.** It is over 1,300 lines, and every new check makes it longer.
 - **Measure the detection on more sites.** Juice Shop only shows one kind of site. An older PHP site, such as DVWA, would show the others.
