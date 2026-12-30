@@ -1,11 +1,11 @@
-"""Shows a report in the terminal: the hosts, what to fix first and the checks that did not run."""
-import json
+"""Shows a report in the terminal: the hosts, what to fix first, what changed and the checks that did not run."""
 from pathlib import Path
 
 from rich.markup import escape
 from rich.table import Table
 
-from core.findings import collect, date_text, merged_checks
+from core import history, review
+from core.findings import date_text, merged_checks
 
 COLORS = {"critical": "bold red", "high": "red", "medium": "yellow", "low": "green", "info": "cyan",
           "HIGH": "bold red", "MEDIUM": "yellow", "LOW": "green", "POTENTIAL": "magenta"}
@@ -16,18 +16,29 @@ def _colored(name: str) -> str:
     return f"[{COLORS.get(name, 'white')}]{escape(name.capitalize())}[/]"
 
 
-def print_summary(file: Path, console) -> bool:
+def print_changes(changes: dict, console):
+    """What is different from another scan of the target."""
+    console.print(f"\n[bold]Since the scan of {escape(date_text(changes['date']))}[/bold]")
+    counts = [(len(changes["new"]), "new", "red"), (changes["known"], "still there", "yellow"),
+              (len(changes["gone"]), "no longer found", "green"), (len(changes["unchecked"]), "not checked again", "cyan")]
+    console.print("  " + ", ".join(f"[{color if count else 'dim'}]{count} {name}[/]" for count, name, color in counts))
+
+
+def print_summary(file: Path, console, version: str = None) -> bool:
     """False when the report cannot be read. What a scanned site wrote is escaped: it is never markup."""
     try:
-        report = json.loads(file.read_text(encoding="utf-8"))
+        report, known = history.read(file.parent, version), review.examine(file.parent, version)
         hosts = {name: host for name, host in report["subdomains"].items() if isinstance(host, dict)}
-        found = [(name, finding) for name, host in hosts.items() for finding in collect(host)]
+        found = [(f["host"], f) for f in known["findings"] if f["state"] not in review.SET_ASIDE]
     except (OSError, ValueError, KeyError, AttributeError, TypeError):
         return False
     console.print(f"\n[bold]{escape(str(report.get('input_target', '')))}[/bold]  "
                   f"[dim]{escape(date_text(report.get('generated_at')))}[/dim]")
     if report.get("partial"):
         console.print("[yellow]This scan did not finish: only the hosts below were analysed.[/yellow]")
+
+    if known["problem"]:
+        console.print(f"[yellow]{escape(known['problem'])}[/yellow]")
 
     table = Table("Host", "Risk")
     table.add_column("Open ports", overflow="fold")
@@ -48,13 +59,19 @@ def print_summary(file: Path, console) -> bool:
         table = Table("Severity", "Finding", "Where")
         for name, finding in first[:MAX_FINDINGS]:
             table.add_row(_colored(finding["severity"]),
-                          escape(finding["title"]) + ("" if finding["confirmed"] else " [dim](to confirm)[/dim]"),
+                          escape(finding["title"]) + ("" if finding["confirmed"] or finding["state"] == "confirmed" else " [dim](to confirm)[/dim]"),
                           escape(finding["where"] or name))
         console.print(table)
         if len(first) > MAX_FINDINGS:
             console.print(f"[dim]{len(first) - MAX_FINDINGS} more in the PDF and JSON reports.[/dim]")
     else:
         console.print("\n[green]No finding above the information level.[/green]")
+
+    aside = len(known["findings"]) - len(found)
+    if aside:
+        console.print(f"[dim]{aside} set aside by hand and not counted.[/dim]")
+    if known["changes"]:
+        print_changes(known["changes"], console)
 
     problems = list(dict.fromkeys(
         f"{check['name']}: {check.get('reason') or check['state']}"

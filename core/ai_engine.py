@@ -21,7 +21,8 @@ from typing import Dict, List, Optional, Tuple
 
 from core.ai_providers import Provider, start_chat
 from core.proc import run_tool
-from core.scope import RULES, Scope
+from core.login import header_of
+from core.scope import RULES, Scope, secrets_of
 
 log = logging.getLogger("recon-audit")
 
@@ -232,7 +233,13 @@ def _scope_brief(scope) -> str:
         lines.append("KNOWN TECHNOLOGIES: " + ", ".join(data["technologies"]))
     if data["credentials"]:
         lines.append("CREDENTIALS — sign in with these to test what is behind the login:")
-        lines += [f"  - {c['url']}  login: {c['login']}  password: {c['password']}" for c in data["credentials"]]
+        for c in data["credentials"]:
+            if c["kind"] == "password":
+                lines.append(f"  - {c['url']}  login: {c['login']}  password: {c['password']}")
+            else:
+                # A session that is already open: there is no login form to fill in
+                name, value = ("Cookie", c["password"]) if c["kind"] == "cookie" else header_of(c["password"])
+                lines.append(f"  - {c['url']}  send this header with each request, only to this site: {name}: {value}")
     return "\n".join(lines) + "\n\n"
 
 
@@ -262,7 +269,7 @@ class AIEngine:
         self.command_timeout = command_timeout
         self.scope = scope or Scope()
         # Passwords of the scope: given to the AI, hidden in the files the scan leaves on disk
-        self._secrets = [c["password"] for c in self.scope.data["credentials"] if len(c["password"]) >= 5]
+        self._secrets = secrets_of(self.scope.data)
         self._suggested_tools: List[Dict] = []
 
     # ──────────────────────────────────────────────────────────────────────

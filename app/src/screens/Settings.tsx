@@ -264,20 +264,24 @@ export function SettingsScreen(props: { settings: Settings; onSaved: (settings: 
                     })}
                   </div>
                 </fieldset>
-                <Field label="Report language" htmlFor="language">
-                  <Select
-                    id="language"
-                    value={form.language}
-                    options={languages(settings.language)}
-                    onChange={(language) => set({ language })}
-                  />
-                </Field>
               </>
             )}
           </section>
           <section>
-            <h2>PDF report</h2>
-            <Field label="Name" htmlFor="company" hint="Printed on each report.">
+            <h2>Reports</h2>
+            <Field
+              label="Report language"
+              htmlFor="language"
+              hint="For the reports of AI scans, and for how to fix each finding (in French or in English)."
+            >
+              <Select
+                id="language"
+                value={form.language}
+                options={languages(settings.language)}
+                onChange={(language) => set({ language })}
+              />
+            </Field>
+            <Field label="Name" htmlFor="company" hint="Printed on each PDF report.">
               <input id="company" value={form.name} onChange={(e) => set({ name: e.target.value })} />
             </Field>
             {(["logo", "sign"] as ImageKind[]).map((kind) => (

@@ -120,11 +120,31 @@ def _find_sublist3r():
     return str(script) if script.exists() else None
 
 
-def _find_chromium():
+def _own_chromium():
     code = ("from playwright.sync_api import sync_playwright\n"
             "with sync_playwright() as p: print(p.chromium.executable_path)")
     path = _run([sys.executable, "-c", code]).strip().splitlines()
     return path[-1] if path and os.path.exists(path[-1]) else None
+
+
+def installed_browser() -> tuple[str, str] | None:
+    """(name that Playwright gives it, path) of Chrome or Edge, where Playwright looks for them."""
+    if sys.platform == "win32":
+        folders = [os.environ.get(name) for name in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA")]
+        ends = {"chrome": "Google/Chrome/Application/chrome.exe", "msedge": "Microsoft/Edge/Application/msedge.exe"}
+        places = [(name, Path(folder) / end) for name, end in ends.items() for folder in folders if folder]
+    else:
+        places = [("chrome", Path("/opt/google/chrome/chrome")), ("msedge", Path("/opt/microsoft/msedge/msedge"))]
+    return next(((name, str(path)) for name, path in places if path.is_file()), None)
+
+
+def _find_chromium():
+    """The Chromium of Playwright, or a browser of this computer that Playwright can drive."""
+    try:
+        import playwright  # noqa: F401
+    except ImportError:
+        return None
+    return _own_chromium() or (installed_browser() or (None, None))[1]
 
 
 CATALOGUE = [

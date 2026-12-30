@@ -29,14 +29,19 @@ struct ScanRequest {
     nmap_mode: String,
     nmap_args: String,
     options: BTreeMap<String, bool>,
+    /// Finish the interrupted scan of this target. The engine then takes the options from its report.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    resume: bool,
 }
 
-/// An account to test with. The engine keeps the password: it never comes back, and None leaves it as it is.
+/// An account to test with. `kind`: password, cookie or token. The engine keeps the secret: it never comes back, and
+/// None leaves it as it is.
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 struct Credential {
     url: String,
     login: String,
+    kind: String,
     password: Option<String>,
 }
 
@@ -50,6 +55,17 @@ struct Scope {
     out_of_scope: Vec<String>,
     rules: Vec<String>,
     forbidden: Vec<String>,
+}
+
+/// What someone thinks of a finding (see core/review.py). `version` and `against` are the scans on the screen.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Decision {
+    key: String,
+    state: String,
+    note: String,
+    version: Option<String>,
+    against: Option<String>,
 }
 
 /// What runs besides scans: a plugin, a map or the installation of a tool.
@@ -174,9 +190,96 @@ async fn list_results(engine: State<'_, Engine>) -> Result<results::Listing, Str
 }
 
 #[tauri::command]
-async fn read_report(engine: State<'_, Engine>, id: String) -> Result<results::Report, String> {
+async fn read_report(
+    engine: State<'_, Engine>,
+    id: String,
+    version: Option<String>,
+) -> Result<results::Report, String> {
     let folder = engine.results();
-    background(move || results::read(&folder, &id)).await?
+    background(move || results::read(&folder, &id, version.as_deref())).await?
+}
+
+/// The bytes of a file of a scan, for the viewer of the app.
+#[tauri::command]
+async fn read_file(
+    engine: State<'_, Engine>,
+    id: String,
+    file: String,
+    version: Option<String>,
+) -> Result<tauri::ipc::Response, String> {
+    let folder = engine.results();
+    let content = background(move || results::read_file(&folder, &id, &file, version.as_deref())).await??;
+    Ok(tauri::ipc::Response::new(content))
+}
+
+/// Copy a file of a scan where the user chooses. Returns false if they cancel.
+#[tauri::command]
+async fn save_copy(
+    app: AppHandle,
+    engine: State<'_, Engine>,
+    id: String,
+    file: String,
+    version: Option<String>,
+) -> Result<bool, String> {
+    let folder = engine.results();
+    let name = file.rsplit('/').next().unwrap_or(&file).to_string();
+    let content = background(move || results::read_file(&folder, &id, &file, version.as_deref())).await??;
+    let mut dialog = app.dialog().file().set_file_name(name);
+    if let Some(window) = app.get_webview_window("main") {
+        dialog = dialog.set_parent(&window);
+    }
+    let Some(chosen) = background(move || dialog.blocking_save_file()).await? else { return Ok(false) };
+    let path = chosen.into_path().map_err(|e| e.to_string())?;
+    background(move || std::fs::write(path, content))
+        .await?
+        .map_err(|e| format!("The copy could not be saved: {e}"))?;
+    Ok(true)
+}
+
+/// Open a web address of a report in the browser of the user.
+#[tauri::command]
+async fn open_link(url: String) -> Result<(), String> {
+    if !is_web(&url) {
+        return Err("Only web addresses can be opened.".into());
+    }
+    background(move || tauri_plugin_opener::open_url(&url, None::<&str>))
+        .await?
+        .map_err(|e| format!("Could not open it: {e}"))
+}
+
+fn is_web(url: &str) -> bool {
+    tauri::Url::parse(url).is_ok_and(|url| matches!(url.scheme(), "http" | "https") && url.has_host())
+}
+
+/// The findings of a scan with the decisions about them, how to fix them, and what changed since another scan.
+#[tauri::command]
+async fn examine(
+    engine: State<'_, Engine>,
+    id: String,
+    version: Option<String>,
+    against: Option<String>,
+) -> Result<Value, String> {
+    ask(&engine, json!({ "action": "findings", "id": id, "version": version, "against": against })).await
+}
+
+/// Keep what the user decides about a finding, for this scan and the next ones.
+#[tauri::command]
+async fn decide(engine: State<'_, Engine>, id: String, decision: Decision) -> Result<Value, String> {
+    let mut request = serde_json::to_value(decision).map_err(|e| e.to_string())?;
+    request["action"] = json!("decide");
+    request["id"] = json!(id);
+    ask(&engine, request).await
+}
+
+#[tauri::command]
+async fn count_findings(engine: State<'_, Engine>) -> Result<Value, String> {
+    ask(&engine, json!({ "action": "countFindings" })).await
+}
+
+/// Make the PDF report, or bring it up to date with the decisions.
+#[tauri::command]
+async fn prepare_pdf(engine: State<'_, Engine>, id: String) -> Result<Value, String> {
+    ask(&engine, json!({ "action": "reportPdf", "id": id })).await
 }
 
 /// Open the folder of a scan, or one of its files.
@@ -407,6 +510,13 @@ pub fn run() {
             list_results,
             read_report,
             open_item,
+            read_file,
+            save_copy,
+            open_link,
+            examine,
+            decide,
+            count_findings,
+            prepare_pdf,
             start_scan,
             watch_scan,
             stop_scan,
@@ -445,6 +555,22 @@ mod tests {
         assert!(job(json!({ "action": "scan", "target": "a" })).is_err());
         assert!(job(json!({ "action": "install", "tool": "httpx", "url": "http://a" })).is_err());
         assert!(job(json!({ "action": "map", "client": "a", "target": "b" })).is_err(), "replacing is explicit");
+    }
+
+    #[test]
+    fn only_web_addresses_are_opened() {
+        assert!(is_web("https://nvd.nist.gov/vuln/detail/CVE-2021-1") && is_web("http://203.0.113.10:8080/a?b=c"));
+        for url in [
+            "file:///C:/Windows/notepad.exe",
+            "javascript:alert(1)",
+            "C:\\a.exe",
+            "ms-settings:",
+            "mailto:a@b",
+            "",
+            "http:",
+        ] {
+            assert!(!is_web(url), "{url}");
+        }
     }
 
     #[test]

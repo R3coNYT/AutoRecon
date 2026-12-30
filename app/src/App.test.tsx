@@ -6,7 +6,7 @@ import { BackendContext, type Backend } from "./lib/backend";
 import { ReportView } from "./screens/Report";
 import * as mock from "./lib/mock";
 import { createSampleBackend } from "./lib/sample";
-import type { EngineEvent, EngineStatus, JobEvent, Listing, Report, SavedScope, Scope, SetupEvent, Tool } from "./lib/types";
+import type { EngineEvent, EngineStatus, Examination, Finding, JobEvent, Listing, Report, SavedScope, Scope, SetupEvent, Tool } from "./lib/types";
 
 afterEach(cleanup);
 
@@ -18,8 +18,14 @@ const report = (hosts: Report["hosts"]): Report => ({
   hosts,
   files: [],
 });
-const show = (hosts: Report["hosts"]) =>
-  render(<ReportView report={report(hosts)} onBack={() => {}} onAgain={() => {}} />);
+const nothing: Examination = {
+  findings: [], problem: null, advice: {}, labels: { lang: "en", fix: "How to fix it", example: "Example", check: "Check the fix" },
+  scans: [], comparable: [], changes: null,
+};
+const reportProps = {
+  known: nothing, knownFailure: null, onVersion: () => {}, onAgainst: () => {}, onDecide: async () => {}, onBack: () => {}, onAgain: () => {}, onResume: async () => {},
+};
+const show = (hosts: Report["hosts"]) => render(<ReportView {...reportProps} report={report(hosts)} />);
 
 it("shows markup coming from a target as plain text", () => {
   const { container } = show({ "t.example": { httpx: [{ url: "http://t.example", title: "<img src=x><b>Hi</b>" }] } });
@@ -34,17 +40,17 @@ it.each([
   ["null fields", { a: { risk: null, nmap_structured: null, httpx: null, cves: null, tls: null, cms: null } }],
 ])("opens every tab of a report with %s", (_, hosts) => {
   show(hosts as Report["hosts"]);
-  for (const name of [/Vulnerabilities/, /Web/, /Files/, /Overview/]) fireEvent.click(screen.getByRole("tab", { name }));
+  for (const name of [/Vulnerabilities/, /Web/, /History/, /Files/, /Overview/]) fireEvent.click(screen.getByRole("tab", { name }));
   expect(screen.getByText("No open port was found.")).toBeTruthy();
 });
 
 it("lists every page found, filters them, and opens a screenshot", async () => {
   const pages = Array.from({ length: 250 }, (_, i) => ({ url: `http://t.example/p${i}`, status: i === 99 ? 404 : 200 }));
   const shot = { url: "http://t.example/", screenshot_path: "screenshots/a.jpeg" };
-  const openItem = vi.fn(async () => {});
+  const readFile = vi.fn(async () => new ArrayBuffer(4));
   render(
-    <BackendContext value={{ openItem } as unknown as Backend}>
-      <ReportView report={report({ a: { pages, screenshots: [shot] } })} onBack={() => {}} onAgain={() => {}} />
+    <BackendContext value={{ readFile } as unknown as Backend}>
+      <ReportView {...reportProps} report={report({ a: { pages, screenshots: [shot] } })} />
     </BackendContext>,
   );
   fireEvent.click(screen.getByRole("tab", { name: /^Web ?250$/ }));
@@ -54,7 +60,22 @@ it("lists every page found, filters them, and opens a screenshot", async () => {
   fireEvent.change(screen.getByRole("searchbox"), { target: { value: "404" } });
   expect(screen.getAllByText(/^http:\/\/t\.example\/p/).map((cell) => cell.textContent)).toEqual(["http://t.example/p99"]);
   fireEvent.click(screen.getByRole("button", { name: "Open image" }));
-  expect(openItem).toHaveBeenCalledWith("c/t.example", "screenshots/a.jpeg");
+  expect(readFile).toHaveBeenCalledWith("c/t.example", "screenshots/a.jpeg", undefined);
+  expect((await screen.findByRole("img")).getAttribute("src")).toMatch(/^data:image\/jpeg;base64,/);
+});
+
+it("shows the risk of attack of each CVE, and nothing when it is unknown", () => {
+  const cve = { score: 9.8, severity: "critical" as const, summary: "", exploited: false, fix: false };
+  const cves = [{ ...cve, id: "CVE-2024-0001", epss: 0.943 }, { ...cve, id: "CVE-2024-0002", epss: 0.0004 }, { ...cve, id: "CVE-2024-0003", epss: null }];
+  const finding = {
+    key: "k", host: "a", severity: "critical", category: "Vulnerable software", title: "3 known vulnerabilities", where: "", evidence: "",
+    state: "", note: "", links: [], cves,
+  } as unknown as Examination["findings"][number];
+  render(<ReportView {...reportProps} known={{ ...nothing, findings: [finding] }} report={report({ a: {} })} />);
+  fireEvent.click(screen.getByRole("tab", { name: /Vulnerabilities/ }));
+  fireEvent.click(screen.getByRole("button", { name: /3 known vulnerabilities/ }));
+  const risk = (id: string) => screen.getByText(id).closest("tr")!.children[2].textContent;
+  expect(["CVE-2024-0001", "CVE-2024-0002", "CVE-2024-0003"].map(risk)).toEqual(["94%", "Under 1%", ""]);
 });
 
 it("says which checks did not run", () => {
@@ -96,6 +117,13 @@ async function openApp(options: { engine?: Partial<EngineStatus>; listing?: List
     restartAsAdmin: vi.fn(async () => {}),
     listResults: vi.fn(async () => options.listing ?? { clients: ["acme"], reports: [] }),
     readReport: vi.fn(async () => report({})),
+    examine: vi.fn(async () => nothing),
+    decide: vi.fn(async () => nothing),
+    countFindings: vi.fn(async () => ({})),
+    preparePdf: vi.fn(async () => {}),
+    readFile: vi.fn(async () => new ArrayBuffer(0)),
+    saveCopy: vi.fn(async () => true),
+    openLink: vi.fn(async () => {}),
     openItem: vi.fn(async () => {}),
     listScopes: vi.fn(async () => [] as SavedScope[]),
     saveScope: vi.fn(async (client: string, target: string, scope: Scope) => [{ client, target, scope }]),
@@ -158,7 +186,7 @@ it("refuses an invalid target, then runs a scan up to its report", async () => {
     { type: "finished", at: 5, state: "cancelled" },
   );
   await click("Open report");
-  expect(backend.readReport).toHaveBeenCalledWith("acme/10.0.0.0_24");
+  expect(backend.readReport).toHaveBeenCalledWith("acme/10.0.0.0_24", undefined);
 });
 
 const oneHost = (state: "completed" | "failed", reason?: string): EngineEvent[] => [
@@ -193,7 +221,7 @@ it("tells that the scan is over on another screen, and leads to the report", asy
   await emit(...oneHost("completed"));
   expect(screen.getByRole("status").textContent).toContain("Scan completed");
   await click("Open report");
-  expect(backend.readReport).toHaveBeenCalledWith("acme/10.0.0.0_24");
+  expect(backend.readReport).toHaveBeenCalledWith("acme/10.0.0.0_24", undefined);
   expect(screen.queryByRole("button", { name: "Dismiss" })).toBeNull();
 });
 
@@ -228,7 +256,7 @@ it("reads results but does not scan with an outdated engine", async () => {
   await click("Results");
   expect(screen.getByText("Unreadable")).toBeTruthy();
   await click("t.example");
-  expect(backend.readReport).toHaveBeenCalledWith("c/t.example");
+  expect(backend.readReport).toHaveBeenCalledWith("c/t.example", undefined);
 });
 
 /** An installation that the test drives. */
@@ -334,18 +362,132 @@ it("shows no sample data in the real app", async () => {
   }
 });
 
-it("opens files and shows why one could not be opened", async () => {
-  const opened = { ...report({}), files: [{ name: "report.pdf", size: 2048 }, { name: "nmap/a.txt", size: 5 }] };
-  const listing = { clients: ["c"], reports: [report({})] };
-  const openItem = vi.fn((_: string, file?: string) => (file === "nmap/a.txt" ? Promise.reject("Gone") : Promise.resolve()));
-  await openApp({ listing, backend: { readReport: async () => opened, openItem } });
+const bytes = (text: string) => new TextEncoder().encode(text).buffer as ArrayBuffer;
+const withFiles = (names: string[], hosts: Report["hosts"] = {}) => ({ ...report(hosts), files: names.map((name) => ({ name, size: 5 })) });
+const listing = { clients: ["c"], reports: [report({})] };
+async function openReport(backend: Partial<Backend>) {
+  const app = await openApp({ listing, backend });
   await click("Results");
   await click("t.example");
-  await click("Open PDF");
+  return app;
+}
+
+it("shows files in the app, never as a page, and says why one could not be read", async () => {
+  const opened = withFiles(["nmap/a.txt", "page.html", "gone.log", "data.bin"]);
+  const readFile = vi.fn(async (_: string, file: string) => (file === "gone.log" ? Promise.reject("Gone") : bytes("<b>text</b>")));
+  const { backend } = await openReport({ readReport: async () => opened, readFile });
   await click("Open folder");
-  expect(openItem.mock.calls).toEqual([["c/t.example", "report.pdf"], ["c/t.example", undefined]]);
-  await click(/nmap\/a\.txt/);
+  expect(backend.openItem).toHaveBeenLastCalledWith("c/t.example");
+  await click(/page\.html/);
+  expect(screen.getByText("<b>text</b>").tagName).toBe("PRE");
+  await click("Show in its folder");
+  expect(backend.openItem).toHaveBeenLastCalledWith("c/t.example", "page.html");
+  await click("Save a copy");
+  expect(screen.getByText("The copy was saved.")).toBeTruthy();
+  act(() => void fireEvent.keyDown(window, { key: "Escape" }));
+  await click(/gone\.log/);
   expect(screen.getByRole("alert").textContent).toBe("Gone");
+  await click("t.example");
+  await click(/data\.bin/);
+  expect(screen.getByText("This kind of file cannot be shown here.")).toBeTruthy();
+});
+
+it("brings the PDF up to date before showing it, and shows the former one when it cannot", async () => {
+  const opened = withFiles(["report.json", "report.pdf"]);
+  const preparePdf = vi.fn(async () => Promise.reject("The report is open in another program."));
+  const { backend } = await openReport({ readReport: async () => opened, preparePdf, readFile: async () => new Promise(() => {}) });
+  await click("PDF report");
+  expect(preparePdf).toHaveBeenCalledWith("c/t.example");
+  expect(screen.getByText(/open in another program/)).toBeTruthy();
+  expect(screen.getByRole("heading", { name: "report.pdf" })).toBeTruthy();
+  expect(backend.openItem).not.toHaveBeenCalled();
+});
+
+it("offers no PDF when there is nothing to make it from, and opens the one of an AI scan", async () => {
+  await openReport({ readReport: async () => withFiles(["target.txt"]) });
+  expect(screen.getByRole<HTMLButtonElement>("button", { name: "PDF report" }).disabled).toBe(true);
+  cleanup();
+  const { backend } = await openReport({ readReport: async () => ({ ...withFiles(["ai_scan/ai_report.pdf"]), ai: true }) });
+  await click("PDF report");
+  expect(backend.preparePdf).not.toHaveBeenCalled();
+  expect(backend.readFile).toHaveBeenCalledWith("c/t.example", "ai_scan/ai_report.pdf", undefined);
+});
+
+const finding = (more: Partial<Finding>): Finding => ({
+  key: "k", host: "a", severity: "high", category: "XSS", title: "XSS in q", where: "http://a/?q=1", evidence: "<script>", links: ["https://ref.example/"],
+  confirmed: false, fix: "", state: "", note: "", reopened: "", ...more,
+});
+const scan = (id: string, date: string) => ({ id, date, ai: false, partial: false, hosts: 1, error: null });
+const known: Examination = {
+  ...nothing,
+  findings: [finding({}), finding({ key: "i", severity: "info", title: "Version shown" }), finding({ key: "b", host: "b", title: "Elsewhere" })],
+  advice: { XSS: { meaning: "Du code peut tourner.", steps: ["Échapper le texte."], check: "Envoyer <b>.", example: { for: "PHP", code: "htmlspecialchars()" } } },
+  labels: { lang: "fr", fix: "Comment corriger", example: "Exemple", check: "Vérifier" },
+  scans: [scan("2.zip", "2026-01-02T10:00:00"), scan("1.zip", "2026-01-01T10:00:00")],
+  comparable: ["2.zip", "1.zip"],
+  changes: { against: "2.zip", date: "2026-01-02T10:00:00", known: 1, new: { k: null }, gone: [finding({ key: "g", title: "Fixed one" })],
+    unchecked: [{ ...finding({ key: "u", title: "Unknown one" }), reason: "Nuclei did not run" }] },
+};
+
+it("explains a finding, then keeps what is decided about it", async () => {
+  const decided = { ...known, findings: [finding({ state: "accepted", note: "Until March" }), ...known.findings.slice(1)] };
+  const decide = vi.fn(async () => decided);
+  const { backend } = await openReport({ readReport: async () => report({ a: {}, b: {} }), examine: async () => known, decide });
+  fireEvent.click(screen.getByRole("tab", { name: /^Vulnerabilities ?1$/ }));
+  expect(screen.queryByText("Elsewhere")).toBeNull();
+  expect(screen.getByText("New")).toBeTruthy();
+  await click("XSS in q");
+  expect(screen.getByText("Échapper le texte.").closest("[lang=fr]")).toBeTruthy();
+  await click("https://ref.example/");
+  expect(backend.openLink).toHaveBeenCalledWith("https://ref.example/");
+  fireEvent.change(screen.getByLabelText("Note"), { target: { value: " Until March " } });
+  await click(/^Accepted risk/);
+  expect(decide).toHaveBeenCalledWith("c/t.example", { key: "k", state: "accepted", note: "Until March", version: undefined, against: "2.zip" });
+  expect(screen.getByRole("button", { name: /^Accepted risk/ }).getAttribute("aria-pressed")).toBe("true");
+  expect(screen.getByText("Set aside")).toBeTruthy();
+  expect(screen.getByRole("tab", { name: /^Vulnerabilities ?0$/ })).toBeTruthy();
+  const before = vi.mocked(backend.countFindings).mock.calls.length;
+  fireEvent.click(document.querySelector(".back")!);
+  expect(backend.countFindings).toHaveBeenCalledTimes(before + 1);
+});
+
+it("says why a decision was not saved, and keeps the note", async () => {
+  await openReport({ readReport: async () => report({ a: {} }), examine: async () => known, decide: async () => Promise.reject("Disk full") });
+  fireEvent.click(screen.getByRole("tab", { name: /Vulnerabilities/ }));
+  await click("XSS in q");
+  fireEvent.change(screen.getByLabelText("Note"), { target: { value: "Mine" } });
+  await click("Save note");
+  expect(screen.getByRole("alert").textContent).toBe("Disk full");
+  expect(screen.getByLabelText<HTMLTextAreaElement>("Note").value).toBe("Mine");
+});
+
+it("tells what changed, and opens a previous scan", async () => {
+  const readReport = vi.fn(async () => report({ a: {} }));
+  const examine = vi.fn(async () => known);
+  await openReport({ readReport, examine });
+  fireEvent.click(screen.getByRole("tab", { name: /^History ?2$/ }));
+  for (const text of ["Fixed one", "Unknown one", "Nuclei did not run", "XSS in q"]) expect(screen.getByText(text)).toBeTruthy();
+  fireEvent.click(screen.getByRole("combobox", { name: "Compared with" }));
+  await act(async () => void fireEvent.click(screen.getByRole("option", { name: /1 Jan 2026/ })));
+  expect(examine).toHaveBeenLastCalledWith("c/t.example", undefined, "1.zip");
+  await click(/View the scan of 1 Jan 2026/);
+  expect(readReport).toHaveBeenLastCalledWith("c/t.example", "1.zip");
+  expect(examine).toHaveBeenLastCalledWith("c/t.example", "1.zip", undefined);
+  expect(screen.getByText(/This is a previous scan/)).toBeTruthy();
+  await click("Back to the last scan");
+  expect(readReport).toHaveBeenLastCalledWith("c/t.example", undefined);
+});
+
+it("shows the report without the findings when the engine cannot tell them", async () => {
+  await openReport({ readReport: async () => report({ a: {} }), examine: async () => Promise.reject("Update the engine.") });
+  expect(screen.getByRole("alert").textContent).toMatch(/findings cannot be shown.*Update the engine/);
+  expect(screen.getByText("No open port was found.")).toBeTruthy();
+});
+
+it("counts in the results only what is left to handle", async () => {
+  await openApp({ listing, backend: { countFindings: async () => ({ "c/t.example": { high: 2, low: 1 } }) } });
+  await click("Results");
+  expect(screen.getAllByRole("cell").map((cell) => cell.textContent)).toContain("3");
 });
 
 it("shows the logo and the signature of the reports", async () => {
@@ -590,6 +732,46 @@ it("fills in the scope from a brief, saves it for the target, then edits it", as
   expect(backend.saveScope).toHaveBeenLastCalledWith("acme", "acme.example", expect.objectContaining({ credentials: [] }));
 });
 
+it("takes the token of an open session, and forgets what was typed for another kind", async () => {
+  const { backend } = await openApp();
+  await click("Add a scope");
+  await click("Add an account");
+  type("Page of account 1", "https://acme.example/app");
+  type("Password of account 1", "Example-1");
+  fireEvent.click(screen.getByRole("combobox", { name: "Kind of account 1" }));
+  fireEvent.click(screen.getByRole("option", { name: "Token" }));
+  expect(screen.getByLabelText<HTMLInputElement>("Token of account 1").value).toBe("");
+  type("Token of account 1", "eyJ.example");
+  await click("Save scope");
+  type("Target", "acme.example");
+  await click("Start scan");
+  const credentials = [{ url: "https://acme.example/app", login: "", kind: "token", password: "eyJ.example" }];
+  expect(backend.saveScope).toHaveBeenCalledWith("acme", "acme.example", expect.objectContaining({ credentials }));
+});
+
+it("finishes a scan that was interrupted", async () => {
+  const { backend, emit } = await openApp();
+  await emit(...started);
+  await click(/10\.0\.0\.0\/24/);
+  await emit({ type: "finished", at: 1, state: "cancelled" });
+  expect(screen.queryByRole("button", { name: "Finish the scan" })).toBeNull(); // no host was finished: it would start from zero
+  await emit(...started, { type: "host_done", at: 2, host: "10.0.0.1", ports: 1, cves: 0, risk: null }, { type: "finished", at: 3, state: "cancelled" });
+  expect(screen.getByText(/^Analyzed before this scan was interrupted/)).toBeTruthy();
+  await click("Finish the scan");
+  expect(backend.startScan).toHaveBeenCalledWith(expect.objectContaining({ client: "acme", target: "10.0.0.0/24", resume: true }));
+});
+
+it("offers to finish an interrupted scan from its report, except from an archive", async () => {
+  const onResume = vi.fn(() => Promise.reject("A scan is already running."));
+  const stopped = { ...report({ a: {} }), partial: true, remaining: 3 };
+  const { rerender } = render(<ReportView {...reportProps} onResume={onResume} report={stopped} />);
+  expect(screen.getByText(/1 of 4 hosts are finished/)).toBeTruthy();
+  await click("Finish the scan");
+  expect(screen.getByText("A scan is already running.")).toBeTruthy();
+  rerender(<ReportView {...reportProps} report={{ ...stopped, remaining: null }} version="old.zip" />);
+  expect(screen.queryByRole("button", { name: "Finish the scan" })).toBeNull();
+});
+
 it("keeps the scope entered before the target, and saves it when the scan starts", async () => {
   const { backend } = await openApp();
   await click("Add a scope");
@@ -623,7 +805,7 @@ it("lets the AI run on a scoped target, keeping to the scope", async () => {
 });
 
 it("shows the scope of a report", () => {
-  render(<BackendContext value={createSampleBackend()}><ReportView report={mock.reports[0]} onBack={() => {}} onAgain={() => {}} /></BackendContext>);
+  render(<BackendContext value={createSampleBackend()}><ReportView report={mock.reports[0]} {...reportProps} /></BackendContext>);
   fireEvent.click(screen.getByRole("tab", { name: "Scope" }));
   expect(screen.getByText("Signed in")).toBeTruthy();
   expect(screen.getByText("Load tests")).toBeTruthy();

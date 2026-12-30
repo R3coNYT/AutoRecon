@@ -66,6 +66,10 @@ export const hasReport = (state: ScanState) =>
   !isActive(state) &&
   (state.status === "completed" || state.hosts.some((host) => host.result));
 
+/** A scan that was interrupted once some hosts were finished: the others can still be analysed. */
+export const canResume = (state: ScanState) =>
+  (state.status === "cancelled" || state.status === "failed") && !state.ai && state.hosts.some((host) => host.result);
+
 /** Once a scan is over, nothing may still look like it is running. */
 function settle(hosts: Host[], at: number): Host[] {
   return hosts.map((host) => ({

@@ -14,6 +14,7 @@ Use it **in a desktop app**, **in a terminal (CLI)**, or both.
 - [Run AutoRecon](#-run-autorecon)
 - [Use the CLI](#-use-the-cli)
 - [Scope of a target](#-scope-of-a-target)
+- [After the scan](#-after-the-scan)
 - [AI scan](#-ai-scan)
 - [Update](#-update)
 - [Uninstall](#-uninstall)
@@ -29,8 +30,10 @@ The targets, addresses and results below are invented.
 | ![New scan: client, target, scope, ports and checks](docs/images/new-scan.png) | ![Scope: targets, accounts, exclusions and rules](docs/images/scope.png) |
 | **Results** | **Report** |
 | ![Results: every scan, grouped by client, with its risk](docs/images/results.png) | ![Report: open ports, risk and checks that did not run](docs/images/report.png) |
-| **Vulnerabilities** | **Network maps and plugins** |
-| ![Vulnerabilities of a host, most severe first](docs/images/vulnerabilities.png) | ![Plugins: network mapping, ping and your own](docs/images/plugins.png) |
+| **Vulnerabilities and how to fix them** | **Changes since the previous scan** |
+| ![Vulnerabilities of a host: how to fix one of them, and the decision about it](docs/images/vulnerabilities.png) | ![History: what is new, still there or no longer found since the previous scan](docs/images/history.png) |
+| **PDF report** | **Network maps and plugins** |
+| ![The PDF report read in the app, with its chapters](docs/images/pdf-report.png) | ![Plugins: network mapping, ping and your own](docs/images/plugins.png) |
 | **Settings, here the AI scan** | **Tools** |
 | ![Settings: choice between ChatGPT and Claude, with their key and model](docs/images/settings.png) | ![Tools: the scanning tools, their version, and a button to install the others](docs/images/tools.png) |
 
@@ -49,9 +52,13 @@ The targets, addresses and results below are invented.
 - TLS auditing
 - Web crawling
 - XSS, SQL injection, JWT and CORS checks, and Nuclei templates
-- CVE lookup (NVD API)
+- Sites made of scripts (Angular, React, Vue): the addresses that only the scripts know are tested too
+- CVE lookup (NVD API), those used in real attacks first (CISA, EPSS)
 - Risk scoring
-- JSON & PDF reporting
+- JSON & PDF reporting, with how to fix each type of finding
+- Comparison with the previous scans of a target
+- Interrupted scans that can be finished later
+- Findings to confirm, set aside or annotate
 - Plugin system
 - Results browser
 - Interactive console (CLI) and desktop app
@@ -274,7 +281,7 @@ Everything the app does for a scan and its settings can be done in the CLI:
 | Menu of the CLI | Screen of the app | What you do there |
 |------|------|------|
 | **Recon on a target** | New scan | Choose a client, a target, its scope and the options, then scan |
-| **Recon Results** | Results | Read the summary of a report, open its PDF and its files |
+| **Recon Results** | Results | Read a report, sort its findings, compare it with a previous scan, open its PDF and its files |
 | **Plugins** | Plugins | Map a network, add the map to a report, ping, run your own plugins |
 | **Tools** | Tools | See the version of each scanning tool, install those that are missing |
 | **Config** | Settings | Default port scan, Shodan key, AI scan, name, logo and signature of the PDF |
@@ -312,7 +319,7 @@ cd /opt/autorecon
 autorecon_env/bin/python3 main.py -t example.com --pdf --output-dir results/acme/example.com
 ```
 
-With `results/<client>/<target>` as the output folder, the scan also appears in the app. Unlike the menu, this command writes over a previous scan of that folder instead of archiving it.
+With `results/<client>/<target>` as the output folder, the scan also appears in the app, and the previous scan of that target is [archived](#previous-scans) first. In a folder outside `results`, the command writes over what is there.
 
 | Option | Effect |
 |------|------|
@@ -321,6 +328,7 @@ With `results/<client>/<target>` as the output folder, the scan also appears in 
 | `--scope brief.txt` | [Scope](#-scope-of-a-target) of the target |
 | `--no-crawl`, `--no-xss`, `--no-sqli`… | Leaves out a check. There is one for each box of the app |
 | `--pdf` | Also writes the PDF report |
+| `--resume` | [Finishes an interrupted scan](#finish-an-interrupted-scan), with the options it had |
 | `--threads`, `--timeout`, `--nmap-timeout`… | Speed and time limits |
 
 `main.py --help` lists them all.
@@ -362,8 +370,72 @@ No order with someone else's email address
 | **Out of scope** | Never contacts these names, addresses, ranges or pages, even through a link or a redirect. The name of a company is only shown in the report |
 | **Forbidden** | Adapts to four rules: no denial of service, no load testing, no mass fuzzing, no form submitted. Other rules are only shown in the report: follow them yourself |
 
+### Sites with two-factor sign-in or SSO
+
+When the site asks for a code, or signs in through another site, AutoRecon cannot enter the password for you. Sign in with your browser, then give the session that it received:
+
+```
+Targets
+https://app.example.com/home  # login: demo / cookie: session=abc123; other=def456
+https://api.example.com/v1/me  # login: demo / token: eyJhbGciOi...
+```
+
+- In the app, choose **Cookie** or **Token** instead of **Password** for the account.
+- A token goes in `Authorization: Bearer`. For another header, write its name: `token: X-API-Key: abc123`.
+- The session only goes to the site of this account. It is checked before the scan: when it has expired, the report says so.
+- Give a page that needs the session. A page that is the same for everyone cannot show that the session works.
+
+### What to know
+
 - Excluding one page of a scanned site turns off Nuclei and the directory search for that site, because they cannot avoid a single page.
-- Scopes and their passwords stay in the `scopes` folder of the engine, readable by your user. They never go into a report. They only leave this computer for an [AI scan](#-ai-scan).
+- Scopes, with their passwords, cookies and tokens, stay in the `scopes` folder of the engine, readable by your user. They never go into a report. They only leave this computer for an [AI scan](#-ai-scan).
+
+---
+
+# 🗂 After the Scan
+
+- **App:** **Results**, then a target. Its PDF, images and text files open in the app.
+- **CLI:** **Recon Results**, then a target.
+
+## Sort the findings
+
+A scanner is sometimes wrong. For each finding, choose one, and add a note if you like:
+
+| Decision | Effect |
+|------|------|
+| **Confirmed** | The report says that someone checked it |
+| **False positive** | Set aside: listed apart, and no longer counted |
+| **Accepted risk** | Set aside too: the problem is real, but it stays |
+
+Decisions are kept in `review.json`, for every later scan of the target, and shown in the PDF. A finding that was set aside comes back if it becomes more serious.
+
+## How to fix
+
+Each type of finding says what it means, the steps to fix it, an example, and how to check the fix. This text exists in English and in French. It follows **Report language** in the settings: French for French, English for any other language.
+
+## Previous scans
+
+When you scan a target again, the scan before is kept in full, as a ZIP in the `backup` folder of the target. The **History** tab of the app, or **Previous scans** in the CLI, opens it as it was.
+
+## Finish an interrupted scan
+
+A scan that was stopped, or cut by a shutdown, keeps the hosts it had finished. The rest can be scanned later, with the same options: this saves hours on a range.
+
+- **App:** **Finish the scan**, in the report or on the screen of the scan.
+- **CLI:** choose the same client and target again, or add `--resume` to the command.
+
+A host that was being analyzed is started again from its beginning. The scope is read again: a host excluded since is left out. A target without any finished host is simply scanned again.
+
+## Compare two scans
+
+A report is compared with the scan before it, or with the one you choose:
+
+| | Meaning |
+|------|------|
+| **New** | It was not in the other scan. If that scan could not see it, the reason is given |
+| **Still there** | Both scans found it |
+| **No longer found** | This scan looked for it again and did not find it |
+| **Not checked again** | This scan cannot tell: a check did not run, a page was not visited, a port was not scanned |
 
 ---
 
@@ -380,7 +452,7 @@ ChatGPT or Claude can run the scan instead of the standard steps. The AI chooses
 | AI in use, one at a time | `AI_PROVIDER=openai` or `AI_PROVIDER=claude` |
 | ChatGPT | `OPENAI_API_KEY`, `OPENAI_MODEL` |
 | Claude | `ANTHROPIC_API_KEY`, `ANTHROPIC_MODEL` |
-| Language of the report | `AI_REPORT_LANGUAGE=english` |
+| Language of the report, and of [how to fix](#how-to-fix) | `AI_REPORT_LANGUAGE=english` |
 
 - Both AIs can have a key and a model. Only the one in use receives anything during a scan.
 - Once a key is saved, the list of models comes from OpenAI or Anthropic, and only holds those that the key can use.
@@ -395,7 +467,7 @@ When the target has a scope, the AI respects it:
 - It receives the scope in its brief: the targets, what is out of scope, the forbidden rules, the technologies and the accounts.
 - Every command it proposes is checked before it runs. A command that names a host out of scope, a host that is not a target, or a forbidden tool (denial of service, load testing, mass fuzzing) is refused, and the reason is sent back to the AI so it adapts.
 - This check reads the hosts a command names: it is a strong guard, not a sandbox. A host hidden in a file or behind a variable is not seen.
-- The accounts, passwords included, are sent to the AI so it can test behind the login. Passwords are hidden in the files the scan saves, but they do reach the AI company.
+- The accounts, with their passwords, cookies and tokens, are sent to the AI so it can test behind the login. They are hidden in the files the scan saves, but they do reach the AI company.
 
 ---
 
@@ -468,7 +540,9 @@ Optional crawling allows:
 - login form detection
 - application surface analysis
 
-Every address found is in the report, with its status, its title and how it was found: a link, the sitemap, `robots.txt` or the directory search.
+Every address found is in the report, with its status, its title and how it was found: a link, the sitemap, `robots.txt`, a script or the directory search.
+
+A site made with Angular, React or Vue has almost no link in its pages. AutoRecon reads its scripts, then asks for the addresses they contain, except those whose name says that they change something. It tests their parameters, and the screens that only exist in the browser.
 
 ---
 
@@ -483,6 +557,12 @@ AutoRecon queries the **NVD API** using:
 - web technologies
 
 The tool then attempts to verify if detected versions are affected.
+
+The CVEs are sorted by real danger: first those used in real attacks (list of the **CISA**), then those likely to be attacked within 30 days (**EPSS** score of FIRST), then by severity. A confirmed CVE that is used in attacks, or likely to be, counts as high at least. Only the numbers of the CVEs are sent to FIRST.
+
+### What it finds, and what it misses
+
+[docs/DETECTION.md](docs/DETECTION.md) shows what a scan finds on a site made vulnerable on purpose, what it misses and why.
 
 ---
 
@@ -643,6 +723,7 @@ pip install -r requirements-dev.txt && python -m pytest    # engine
 cd app && npm ci && npm test                               # interface
 cd app/src-tauri && cargo test                             # shell, after "npm run build"
 cd app && npx tauri dev                                    # app, with the engine of this folder
+python tests/detection/measure.py --write                  # what a scan detects on a vulnerable site. Needs Docker, 20 minutes
 ```
 
 To release the app, set its version in `app/src-tauri/Cargo.toml` and push the matching tag, such as `app-v0.1.0`. GitHub Actions tests it, makes the packages and prepares a draft release to publish by hand.

@@ -664,12 +664,16 @@ td > .tag:first-child,
 }
 .account {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  grid-template-columns: 116px minmax(0, 1fr) minmax(0, 1.6fr) auto;
   gap: 8px;
   width: 100%;
 }
-.account > :first-child {
-  grid-column: 1 / -1;
+/* The page takes the rest of the first line, the name starts the second one */
+.account > :nth-child(2) {
+  grid-column: 2 / -1;
+}
+.account > :nth-child(3) {
+  grid-column: 1 / 3;
 }
 .account + .account {
   margin-top: 8px;
@@ -1410,4 +1414,298 @@ dialog p {
 dialog .actions {
   justify-content: flex-end;
   margin-top: 20px;
+}
+
+/* Findings */
+.findings td:first-child {
+  width: 96px;
+}
+.findings td:last-child {
+  width: 170px;
+  color: var(--soft);
+}
+.findings .row-link svg {
+  flex: none;
+  align-self: baseline;
+  translate: 0 2px;
+  transition: rotate 150ms ease-out;
+}
+.findings .row-link[aria-expanded="true"] svg {
+  rotate: 90deg;
+}
+.findings .under {
+  padding-left: 24px;
+}
+.data .detail > td {
+  width: auto;
+  color: inherit;
+}
+.finding {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 264px;
+  gap: 20px 36px;
+  padding: 6px 0 20px 24px;
+}
+.finding h3,
+.changes h3 {
+  margin: 0;
+  font-size: 0.875rem;
+  font-weight: 620;
+}
+.advice {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr); /* a long example scrolls instead of pushing the decision */
+  gap: 10px;
+  align-content: start;
+  max-width: 72ch;
+}
+.advice h3 {
+  margin-top: 6px;
+}
+.advice ol {
+  display: grid;
+  gap: 6px;
+  padding-left: 20px;
+  list-style: decimal;
+}
+.advice ol ::marker {
+  color: var(--muted);
+}
+.advice figure {
+  margin: 0;
+}
+.advice figcaption {
+  margin-bottom: 4px;
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+.advice pre {
+  margin: 0;
+  overflow: auto;
+  padding: 10px 12px;
+  border-radius: 6px;
+  background: var(--side);
+  user-select: text;
+}
+.evidence {
+  color: var(--soft);
+  white-space: pre-line;
+}
+.links {
+  display: grid;
+  gap: 4px;
+  justify-items: start;
+}
+.links .link {
+  text-align: left;
+}
+.review {
+  display: grid;
+  gap: 10px;
+  align-content: start;
+  justify-items: start;
+}
+.review .field {
+  width: 100%;
+}
+.review textarea {
+  font-family: inherit;
+}
+.review .hint,
+.review .error {
+  margin: 0;
+}
+.choices {
+  width: 100%;
+  overflow: hidden;
+  border: 1px solid var(--control);
+  border-radius: 8px;
+}
+.choice {
+  display: grid;
+  width: 100%;
+  padding: 7px 12px;
+  border: 0;
+  background: none;
+  text-align: left;
+  transition: background 150ms;
+}
+.choice + .choice {
+  border-top: 1px solid var(--line);
+}
+.choice:hover:not(:disabled) {
+  background: var(--raised);
+}
+.choice:focus-visible {
+  outline-offset: -2px;
+}
+.choice strong {
+  font-weight: 560;
+}
+.choice small {
+  color: var(--muted);
+  font-size: 0.8125rem;
+}
+.choice[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+.choice[aria-pressed="true"] small {
+  color: inherit;
+}
+.cves {
+  grid-column: 1 / -1;
+}
+.cves .tag {
+  margin: 0 8px 0 0;
+}
+.cves .num {
+  width: 72px;
+}
+.cves .num .tag {
+  margin: 0;
+}
+
+/* History */
+.compare {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+}
+.compare label {
+  color: var(--muted);
+  white-space: nowrap;
+}
+.compare .select {
+  width: 210px;
+}
+.changes {
+  display: grid;
+  gap: 24px;
+}
+.counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 40px;
+  padding: 6px 0;
+}
+.counts div {
+  display: flex;
+  flex-direction: column-reverse;
+}
+.counts dt {
+  color: var(--muted);
+}
+.counts dd {
+  margin: 0;
+  font-size: 1.375rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 620;
+}
+
+/* Files shown in the app */
+.file-text {
+  margin: 0;
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+  background: var(--side);
+  color: var(--soft);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+  user-select: text;
+  white-space: pre-wrap;
+}
+.file-image {
+  padding-top: 20px;
+  border-top: 1px solid var(--line);
+  background: var(--side);
+}
+.file-image img {
+  display: block;
+  max-width: 100%;
+  margin: 0 auto;
+}
+.pdf {
+  position: relative;
+}
+.pdf-pages {
+  position: relative; /* the pages are placed from here */
+  isolation: isolate; /* keeps the text and the links of the pages under the zoom buttons */
+  flex: 1;
+  min-width: 0;
+  overflow: auto;
+  padding: 16px 20px 72px;
+  background: var(--side);
+}
+.pdf-page {
+  position: relative;
+  margin: 0 auto 16px;
+  background: #fff;
+}
+.pdf-page canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.pdf-link {
+  position: absolute;
+  z-index: 2;
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  background: none;
+}
+.pdf-link:hover {
+  background: oklch(0.56 0.2 20 / 0.12);
+}
+.pdf-tools {
+  position: absolute;
+  right: 28px;
+  bottom: 20px;
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 6px 6px 6px 14px;
+  border: 1px solid var(--control);
+  border-radius: 8px;
+  background: var(--raised);
+}
+/* Invisible text over the drawing, to select and copy it. Needed by pdf.js */
+.textLayer {
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow: clip;
+  line-height: 1;
+  text-align: initial;
+  text-size-adjust: none;
+  transform-origin: 0 0;
+}
+.textLayer :is(span, br) {
+  position: absolute;
+  color: transparent;
+  cursor: text;
+  transform-origin: 0 0;
+  user-select: text;
+  white-space: pre;
+}
+.textLayer > :not(.markedContent),
+.textLayer .markedContent span:not(.markedContent) {
+  --font-height: 0;
+  --scale-x: 1;
+  --rotate: 0deg;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+.textLayer .markedContent {
+  display: contents;
+}
+
+@media (max-width: 1100px) {
+  .finding {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }

@@ -1,8 +1,9 @@
-import type { AiModel, AiProvider, NetworkMap, Plugin, Report, Scope, Settings, Tool } from "./types";
+import examinationsJson from "./examinations.json";
+import type { AiModel, AiProvider, Examination, NetworkMap, Plugin, Report, Scope, Settings, Tool } from "./types";
 
 export const scope: Scope = {
   targets: ["https://acme.example/shop", "https://acme.example/admin", "203.0.113.10"],
-  credentials: [{ url: "https://acme.example/admin", login: "demo", password: "sample" }],
+  credentials: [{ url: "https://acme.example/admin", login: "demo", kind: "password", password: "sample" }],
   technologies: ["Debian 13", "Caddy", "PostgreSQL 16.2"],
   outOfScope: ["https://status.acme.example", "Example Hosting"],
   rules: ["dos", "load", "fuzz", "forms"],
@@ -20,7 +21,6 @@ const files: Report["files"] = [
   { name: "nmap/nmap_acme.example.xml", size: 19456 },
   { name: "screenshots/acme.example-443.png", size: 245760 },
   { name: "logs/recon.log", size: 90112 },
-  { name: "backup/acme.example_20261102-091233.zip", size: 2202009 },
 ];
 
 export const reports: Report[] = [
@@ -128,6 +128,7 @@ export const reports: Report[] = [
     target: "203.0.113.0/24",
     generatedAt: "2026-12-18T10:05:00",
     partial: true,
+    remaining: 3,
     files: files.slice(1, 3),
     hosts: {
       "203.0.113.10": {
@@ -166,6 +167,9 @@ export const reports: Report[] = [
     },
   },
 ];
+
+/** Made by the engine from the reports above. */
+export const examinations = examinationsJson as unknown as Record<string, Examination>;
 
 const tool = (name: string, usedFor: string, version: string | null, more: Partial<Tool> = {}): Tool => ({
   name,

@@ -39,7 +39,8 @@ def make(**data):
 def test_a_brief_is_understood():
     scope = scopes.parse(BRIEF)
     assert scope["targets"] == ["https://app.example.com", "https://app.example.com/b/shop", "https://app.example.com/dev/sms", "192.0.2.10"]
-    assert scope["credentials"] == [{"url": "https://app.example.com/dev/sms", "login": "demo", "password": "Example-1"}]
+    assert scope["credentials"] == [
+        {"url": "https://app.example.com/dev/sms", "login": "demo", "kind": "password", "password": "Example-1"}]
     assert scope["technologies"] == ["Debian 13", "Docker", "Flask (gunicorn, gevent)", "PostgreSQL 16.2"]
     assert scope["outOfScope"] == ["https://example.com/", "https://status.example.com/", "OVH", "Sentry", "GitHub"]
     assert scope["rules"] == ["dos", "load", "fuzz", "forms"]
@@ -51,8 +52,38 @@ def test_an_english_brief_with_titles_of_several_kinds():
                          "Accounts\nadmin.shop.example login: a@b.example password: x.y-z\nRules: no brute force\n")
     assert scope["targets"] == ["*.shop.example", "198.51.100.0/24"]
     assert scope["outOfScope"] == ["pay.shop.example", "Stripe"]
-    assert scope["credentials"] == [{"url": "https://admin.shop.example", "login": "a@b.example", "password": "x.y-z"}]
+    assert scope["credentials"] == [
+        {"url": "https://admin.shop.example", "login": "a@b.example", "kind": "password", "password": "x.y-z"}]
     assert scope["rules"] == ["fuzz"]
+
+
+def test_sessions_in_a_brief():
+    scope = scopes.clean(scopes.parse(
+        "Targets\nhttps://app.example.com/?token=1\nhttps://a.example/in # login: demo / cookie: sid=abc.example.net; lang=fr\n"
+        "https://b.example/ # token: Bearer aaa.bbb.ccc\nhttps://c.example/\nToken: X-API-Key: key-12345\n"))
+    assert scope["targets"] == ["https://app.example.com/?token=1", "https://a.example/in", "https://b.example/", "https://c.example/"]
+    assert [(c["url"], c["login"], c["kind"], c["password"]) for c in scope["credentials"]] == [
+        ("https://a.example/in", "demo", "cookie", "sid=abc.example.net; lang=fr"),
+        ("https://b.example/", "with a token", "token", "aaa.bbb.ccc"),
+        ("https://c.example/", "with a token", "token", "X-API-Key: key-12345")]
+    text = scopes.to_text(scope)
+    assert not any(secret in text for secret in ("abc.example", "aaa.bbb", "key-12345"))
+    assert scopes.clean(scopes.parse(text), saved=scope) == scope
+    # Pieces of a cookie are hidden too, but not its short words
+    assert set(scopes.secrets_of(scope)) == {"sid=abc.example.net; lang=fr", "abc.example.net", "aaa.bbb.ccc", "X-API-Key: key-12345", "key-12345"}
+
+
+def test_the_secret_of_another_kind_is_not_reused():
+    saved = scopes.clean({"credentials": [{"url": "https://a.example/", "login": "demo", "password": "Example-1"}]})
+    assert saved["credentials"][0]["kind"] == "password"  # as saved before the engine 1.5
+    with pytest.raises(ValueError, match="Enter the token"):
+        scopes.clean({"credentials": [{"url": "https://a.example/", "login": "demo", "kind": "token"}]}, saved)
+
+
+@pytest.mark.parametrize("kind, secret", [("cookie", "no-equal-sign"), ("cookie", "a=1\nX-Other: 2"), ("token", "two words"), ("token", "é"), ("sso", "x")])
+def test_refused_sessions(kind, secret):
+    with pytest.raises(ValueError):
+        scopes.clean({"credentials": [{"url": "https://a.example/", "login": "demo", "kind": kind, "password": secret}]})
 
 
 def test_the_text_of_a_scope_gives_the_same_scope():
@@ -87,7 +118,7 @@ def test_passwords_stay_in_the_file(folder):
     shown = scopes.every()
     assert shown[0]["client"] == "acme" and shown[0]["target"] == "a.example" and "Example-1" not in json.dumps(shown)
     scopes.save("acme", "a.example", {**shown[0]["scope"], "rules": ["dos"]})
-    assert scopes.load("acme", "a.example")["credentials"] == [account]
+    assert scopes.load("acme", "a.example")["credentials"] == [{**account, "kind": "password"}]
     scopes.save("acme", "a.example", {})
     assert scopes.load("acme", "a.example") is None and scopes.every() == []
 
@@ -190,6 +221,13 @@ def site():
             if path == "/basic":
                 good = self.headers.get("Authorization") == "Basic ZGVtbzpFeGFtcGxlLTE="
                 return self.answer("<title>Basic</title>") if good else self.answer("", 401, WWW_Authenticate="Basic")
+            if path in ("/api", "/api/away"):
+                asked.append(self.headers.get("X-API-Key"))
+                if path == "/api/away":
+                    return self.answer("", 302, Location=f"http://localhost:{self.server.server_port}/outside")
+                return self.answer("<title>API</title>") if self.headers.get("X-API-Key") == "key-12345" else self.answer("", 401)
+            if path == "/outside":
+                asked.append(f"outside got {self.headers.get('X-API-Key')} {self.headers.get('Cookie')}")
             if path == "/away":
                 return self.answer("", 302, Location=f"http://localhost:{self.server.server_port}/outside")
             if path == "/app.js":
@@ -266,6 +304,53 @@ def test_basic_authentication(site):
     assert demo.sign_in(5) and not account(f"{base}/basic", "Wrong-1").sign_in(5)
     with make(rules=["dos"]).enforced(), login.signed_in(demo):
         assert requests.get(f"{base}/basic").status_code == 200
+
+
+def session(url, kind, secret):
+    return login.Account({"url": url, "login": "demo", "kind": kind, "password": secret})
+
+
+def test_the_cookie_of_an_open_session(site, tmp_path):
+    base, asked = site
+    demo = session(f"{base}/sms", "cookie", "session=ok; lang=fr")
+    assert demo.sign_in(5) and demo.doubt is None and not any(line.startswith("POST") for line in asked)
+    with make(rules=["dos"]).enforced(), login.signed_in(demo):
+        assert "SMS" in requests.get(f"{base}/sms").text
+    assert {c["name"] for c in demo.browser_cookies()} == {"session", "lang"} and demo.browser_headers(base) == {}
+    assert demo.sqlmap_args(tmp_path / "cookies.txt")[0] == "--load-cookies" and "session\tok" in (tmp_path / "cookies.txt").read_text()
+
+    old = session(f"{base}/sms", "cookie", "session=old")
+    assert not old.sign_in(5) and "expired" in old.reason
+    useless = session(f"{base}/", "cookie", "session=ok")
+    assert useless.sign_in(5) and "same without the cookie" in useless.doubt
+
+
+def test_a_token_only_goes_to_its_site(site, tmp_path):
+    base, asked = site
+    demo = session(f"{base}/api", "token", "X-API-Key: key-12345")
+    assert demo.sign_in(5) and not session(f"{base}/api", "token", "X-API-Key: other").sign_in(5)
+    assert demo.sqlmap_args(tmp_path / "cookies.txt") == ["--headers", "X-API-Key: key-12345"]
+    assert demo.browser_headers(f"{base}/x") == {"X-API-Key": "key-12345"} and demo.browser_headers("http://localhost/") == {}
+    away = session(f"{base}/api/away", "token", "X-API-Key: key-12345")
+    assert not away.sign_in(5) and "localhost" in away.reason
+    assert not any(line and line.startswith("outside") for line in asked)
+    assert session(base, "token", "abc")._password == "abc" and login.header_of("abc") == ("Authorization", "Bearer abc")
+
+
+def test_the_browser_does_not_give_the_token_to_another_site(site):
+    sync_api = pytest.importorskip("playwright.sync_api")
+    from core import dom_xss
+    base, asked = site
+    demo = session(f"{base}/api", "token", "X-API-Key: key-12345")
+    assert demo.sign_in(5)
+    asked.clear()
+    with sync_api.sync_playwright() as p:
+        browser = dom_xss._launch(p, [])
+        if not browser:
+            pytest.skip("No browser is installed")
+        browser.close()
+    dom_xss.scan_dom_xss([{"url": f"{base}/api"}, {"url": f"{base}/api/away"}], timeout=5, headers=demo.browser_headers)
+    assert "key-12345" in asked and not any(line and line.startswith("outside") for line in asked)
 
 
 def test_basic_auth_reaches_sqlmap_and_the_browser(site, tmp_path):

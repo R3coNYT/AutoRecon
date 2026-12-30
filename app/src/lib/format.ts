@@ -11,7 +11,16 @@ export const date = (value: string | number | null) =>
     ? "Unknown date"
     : new Date(value).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
 
+/** With the time: several scans can be of the same day. */
+export const dateTime = (value: string | number | null) =>
+  value === null || Number.isNaN(new Date(value).getTime())
+    ? "Unknown date"
+    : `${date(value)}, ${new Date(value).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}`;
+
 export const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
+
+/** Probability that a CVE is used in attacks within 30 days. */
+export const chance = (value: number) => (value < 0.01 ? "Under 1%" : `${Math.round(value * 100)}%`);
 
 export function fileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;

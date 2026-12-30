@@ -1,9 +1,16 @@
 import { ChevronLeft, Plus, X } from "lucide-react";
 import { useState, type FormEvent } from "react";
+import { Select } from "../components/Select";
 import { Field, Header, Notice } from "../components/ui";
 import { message, useBackend } from "../lib/backend";
 import { lines, RULES } from "../lib/scope";
-import type { Credential, Scope } from "../lib/types";
+import type { AccountKind, Credential, Scope } from "../lib/types";
+
+const KINDS: Record<AccountKind, { label: string; hint: string }> = {
+  password: { label: "Password", hint: "Password" },
+  cookie: { label: "Cookie", hint: "name=value; other=value" },
+  token: { label: "Token", hint: "eyJ…" },
+};
 
 type Lists = "targets" | "technologies" | "outOfScope" | "forbidden";
 const LISTS: Lists[] = ["targets", "technologies", "outOfScope", "forbidden"];
@@ -143,17 +150,25 @@ export function ScopeEditor(props: {
               <legend>Accounts</legend>
               {accounts.map((account, index) => (
                 <div className="account" key={index}>
+                  <Select
+                    id={`account-kind-${index}`}
+                    label={`Kind of account ${index + 1}`}
+                    value={account.kind}
+                    options={(Object.keys(KINDS) as AccountKind[]).map((value) => ({ value, label: KINDS[value].label }))}
+                    // What was typed is not a secret of another kind
+                    onChange={(kind) => change(index, { kind, password: undefined })}
+                  />
                   <input
                     className="mono"
                     aria-label={`Page of account ${index + 1}`}
-                    placeholder="Page where it signs in"
+                    placeholder={account.kind === "password" ? "Page where it signs in" : "Page that this session opens"}
                     value={account.url}
                     spellCheck={false}
                     onChange={(e) => change(index, { url: e.target.value })}
                   />
                   <input
                     aria-label={`Login of account ${index + 1}`}
-                    placeholder="Login"
+                    placeholder={account.kind === "password" ? "Login" : "Name, if you want one"}
                     value={account.login}
                     autoComplete="off"
                     spellCheck={false}
@@ -161,8 +176,12 @@ export function ScopeEditor(props: {
                   />
                   <input
                     type="password"
-                    aria-label={`Password of account ${index + 1}`}
-                    placeholder={props.scope.credentials.some((old) => old.url === account.url && old.login === account.login) ? "Saved" : "Password"}
+                    aria-label={`${KINDS[account.kind].label} of account ${index + 1}`}
+                    placeholder={
+                      props.scope.credentials.some((old) => old.url === account.url && old.login === account.login && old.kind === account.kind)
+                        ? "Saved"
+                        : KINDS[account.kind].hint
+                    }
                     value={account.password ?? ""}
                     autoComplete="new-password"
                     onChange={(e) => change(index, { password: e.target.value || undefined })}
@@ -180,14 +199,15 @@ export function ScopeEditor(props: {
               <button
                 type="button"
                 className="button small"
-                onClick={() => setAccounts([...accounts, { url: "", login: "" }])}
+                onClick={() => setAccounts([...accounts, { url: "", login: "", kind: "password" }])}
               >
                 <Plus size={14} aria-hidden="true" /> Add an account
               </button>
               <p className="hint">
-                The scan signs in once, then visits the pages behind the login. It sends no form there and does not follow links
-                that sign out, delete or send. Passwords never appear in a report. They stay on this computer, except when an
-                AI runs the scan: OpenAI or Anthropic then receives them.
+                When the site asks for a code or signs in elsewhere (two-factor, SSO), sign in with your browser and paste the
+                cookies or the token of that session. The scan visits the pages behind the login. It sends no form there and
+                does not follow links that sign out, delete or send. Passwords, cookies and tokens never appear in a report.
+                They stay on this computer, except when an AI runs the scan: OpenAI or Anthropic then receives them.
               </p>
             </fieldset>
             {list("technologies", "Known technologies", "With an exact version, such as PostgreSQL 16.2, known vulnerabilities are looked up.",

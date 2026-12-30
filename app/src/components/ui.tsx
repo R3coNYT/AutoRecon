@@ -24,6 +24,30 @@ export const SeverityTag = ({ severity }: { severity: Severity }) => (
   <span className={`tag sev-${severity}`}>{severity.charAt(0).toUpperCase() + severity.slice(1)}</span>
 );
 
+/** A simple table. */
+export function Rows(props: { head: string[]; rows: ReactNode[][] }) {
+  return (
+    <table className="data">
+      <thead>
+        <tr>
+          {props.head.map((title) => (
+            <th key={title}>{title}</th>
+          ))}
+        </tr>
+      </thead>
+      <tbody>
+        {props.rows.map((cells, index) => (
+          <tr key={index}>
+            {cells.map((cell, column) => (
+              <td key={column}>{cell}</td>
+            ))}
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
 export function Field(props: { label: string; htmlFor: string; hint?: ReactNode; error?: string | null; children: ReactNode }) {
   return (
     <div className="field">

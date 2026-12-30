@@ -1,10 +1,9 @@
 """Prepare the folder of a scan. Used by the CLI menu and the desktop app."""
 import ipaddress
 import re
-import shutil
-import zipfile
-from datetime import datetime
 from pathlib import Path
+
+from core import history
 
 
 def safe_name(text: str) -> str:
@@ -17,43 +16,36 @@ def safe_name(text: str) -> str:
 
 def prepare_output_dir(client_folder: Path, target: str) -> Path:
     """Create the folder of a target, archiving the previous scan as a ZIP in backup/."""
-    safe_target = safe_name(target)
-    output_dir = client_folder / safe_target
-
-    if output_dir.exists():
-        # Collect items to archive (everything except backup/)
-        items_to_backup = [p for p in output_dir.iterdir() if p.name != "backup"]
-        if items_to_backup:
-            ts = datetime.now().strftime("%Y%m%d-%H%M%S")
-            prefix = "ai_" if (output_dir / "ai_scan").exists() else ""
-            backup_dir = output_dir / "backup"
-            backup_dir.mkdir(parents=True, exist_ok=True)
-            zip_path = backup_dir / f"{prefix}{safe_target}_{ts}.zip"
-            try:
-                with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
-                    for item in items_to_backup:
-                        if item.is_dir():
-                            for file in item.rglob("*"):
-                                zf.write(file, file.relative_to(output_dir))
-                        else:
-                            zf.write(item, item.relative_to(output_dir))
-            except BaseException:
-                zip_path.unlink(missing_ok=True)
-                raise
-            # Remove backed-up content (keep backup/ intact)
-            for item in items_to_backup:
-                if item.is_dir():
-                    shutil.rmtree(item)
-                else:
-                    item.unlink()
-    else:
-        output_dir.mkdir(parents=True)
-
+    output_dir = client_folder / safe_name(target)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    history.archive(output_dir)
     try:
         (output_dir / "target.txt").write_text(target, encoding="utf-8")
-    except Exception:
+    except OSError:
         pass
     return output_dir
+
+
+def keep_previous(output_dir: Path, target: str, results: Path):
+    """The same for a folder given to main.py, only when it is results/<client>/<target>: elsewhere, files may not be ours."""
+    output_dir = output_dir.resolve()
+    if output_dir.parent.parent == results.resolve() and (output_dir / "report.json").exists():
+        history.archive(output_dir)
+        (output_dir / "target.txt").write_text(target, encoding="utf-8")
+
+
+def interrupted(output_dir: Path, target: str) -> dict:
+    """
+    The report of a scan that was stopped before its end, with "resume": the hosts it had to scan and its options.
+    ValueError when there is nothing to finish.
+    """
+    report = history.read(output_dir)
+    left = report.get("resume")
+    if report.get("partial") is not True or not isinstance(left, dict) or not left.get("hosts") or not isinstance(left.get("options"), dict):
+        raise ValueError("There is no interrupted scan to finish in this folder.")
+    if report.get("input_target") != target:
+        raise ValueError(f"The interrupted scan of this folder is about {report.get('input_target')}, not {target}.")
+    return report
 
 
 _HOSTNAME = re.compile(r"(?=.{1,253}\Z)[a-z0-9_]([a-z0-9_-]{0,62})(\.[a-z0-9_]([a-z0-9_-]{0,62}))*\Z", re.I)

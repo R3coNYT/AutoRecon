@@ -9,17 +9,11 @@ import os
 import re
 import shutil
 from datetime import datetime
-from io import BytesIO
 
 import questionary
-from pypdf import PdfReader, PdfWriter
-from reportlab.lib import colors
-from reportlab.lib.pagesizes import A4
-from reportlab.lib.units import cm
-from reportlab.pdfgen import canvas as rl_canvas
 
 from ui import draw_header, safe_ask, console
-from core.report_pdf import PREPARED, draw_footer
+from core import pdf_maps, review
 
 
 # ── Helpers ────────────────────────────────────────────────────────────────────
@@ -88,45 +82,6 @@ def find_recon_pdf_candidates(client_name: str, target_name: str) -> dict:
     return candidates
 
 
-def find_insert_index_before_author(recon_reader: PdfReader) -> int:
-    """Return the index of the signature page, which is at the end."""
-    for i in range(len(recon_reader.pages) - 1, 0, -1):
-        try:
-            if PREPARED.lower() in " ".join((recon_reader.pages[i].extract_text() or "").split()).lower():
-                return i
-        except Exception:
-            continue
-    return len(recon_reader.pages)
-
-
-def create_footer_overlay(page_number: int, target: str = "") -> PdfReader:
-    """The footer of the report with a new page number, on a white band that hides the former one."""
-    packet = BytesIO()
-    c      = rl_canvas.Canvas(packet, pagesize=A4)
-    c.setFillColor(colors.white)
-    c.rect(0, 0, A4[0], 1.8 * cm, fill=1, stroke=0)
-    draw_footer(c, page_number, target)
-    c.showPage()
-    c.save()
-    packet.seek(0)
-    return PdfReader(packet)
-
-
-def _merge(recon_pdf: Path, mapping_pdf: Path) -> PdfWriter:
-    recon_reader = PdfReader(str(recon_pdf))
-    insert_at    = find_insert_index_before_author(recon_reader)
-    target       = (recon_reader.metadata.subject if recon_reader.metadata else None) or ""
-
-    # A copy of the report keeps its bookmarks and its links between pages
-    writer = PdfWriter(clone_from=recon_reader)
-    writer.merge(insert_at, str(mapping_pdf), import_outline=False)
-    writer.add_outline_item(title="Network map", page_number=insert_at)
-    # The pages before keep their number
-    for index in range(insert_at, len(writer.pages)):
-        writer.pages[index].merge_page(create_footer_overlay(index + 1, target).pages[0])
-    return writer
-
-
 def merge_mapping_into_recon_pdf(recon_pdf: Path, mapping_pdf: Path) -> Path:
     """
     Insert the mapping PDF pages into the recon PDF (before the author page).
@@ -138,7 +93,10 @@ def merge_mapping_into_recon_pdf(recon_pdf: Path, mapping_pdf: Path) -> Path:
     if not mapping_pdf.exists():
         raise FileNotFoundError(f"Mapping PDF not found: {mapping_pdf}")
 
-    writer = _merge(recon_pdf, mapping_pdf)
+    # The new pages would make a report with former decisions look up to date
+    if recon_pdf.name == "report.pdf" and (recon_pdf.parent / "report.json").exists():
+        review.refresh_pdf(recon_pdf.parent)
+    writer = pdf_maps.insert(recon_pdf, mapping_pdf)
 
     ts          = datetime.now().strftime("%Y%m%d-%H%M%S")
     backup_path = recon_pdf.with_suffix(f".backup_{ts}.pdf")

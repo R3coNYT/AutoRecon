@@ -4,8 +4,11 @@ import { createContext, useContext } from "react";
 import type {
   AiModel,
   AiProvider,
+  Decision,
   EngineEvent,
   EngineStatus,
+  Examination,
+  FindingCounts,
   ImageKind,
   JobEvent,
   JobRequest,
@@ -22,6 +25,15 @@ import type {
   Tool,
 } from "./types";
 
+export interface DecisionRequest {
+  key: string;
+  state: Decision;
+  note: string;
+  /** The scans on the screen, for the answer */
+  version?: string;
+  against?: string;
+}
+
 /** Everything the interface may ask of the computer. Rejections are messages for the user. */
 export interface Backend {
   /** Invented data, for working on the interface in a browser. */
@@ -33,7 +45,22 @@ export interface Backend {
   /** Windows only. The app closes, then opens again with more rights. */
   restartAsAdmin(): Promise<void>;
   listResults(): Promise<Listing>;
-  readReport(id: string): Promise<Report>;
+  /** The last scan of a target, or a previous one. */
+  readReport(id: string, version?: string): Promise<Report>;
+  /** The findings with the decisions, the advice, and what changed since another scan (by default the one before). */
+  examine(id: string, version?: string, against?: string): Promise<Examination>;
+  /** Keeps a decision for every scan of the target. */
+  decide(id: string, decision: DecisionRequest): Promise<Examination>;
+  /** Findings that need attention, by scan. */
+  countFindings(): Promise<FindingCounts>;
+  /** Makes report.pdf, or brings it up to date with the decisions. */
+  preparePdf(id: string): Promise<void>;
+  /** The content of a file of a scan. */
+  readFile(id: string, file: string, version?: string): Promise<ArrayBuffer>;
+  /** False if the user cancels. */
+  saveCopy(id: string, file: string, version?: string): Promise<boolean>;
+  /** Opens a web address in the browser. */
+  openLink(url: string): Promise<void>;
   /** Opens the folder of a scan, or one of its files. */
   openItem(id: string, file?: string): Promise<void>;
   /** Every saved scope, without the passwords. */
@@ -77,7 +104,14 @@ export const tauriBackend: Backend = {
   stopEngineInstall: () => invoke("stop_engine_install"),
   restartAsAdmin: () => invoke("restart_as_admin"),
   listResults: () => invoke("list_results"),
-  readReport: (id) => invoke("read_report", { id }),
+  readReport: (id, version) => invoke("read_report", { id, version }),
+  examine: (id, version, against) => invoke("examine", { id, version, against }),
+  decide: (id, decision) => invoke("decide", { id, decision }),
+  countFindings: () => invoke("count_findings"),
+  preparePdf: (id) => invoke("prepare_pdf", { id }),
+  readFile: (id, file, version) => invoke("read_file", { id, file, version }),
+  saveCopy: (id, file, version) => invoke("save_copy", { id, file, version }),
+  openLink: (url) => invoke("open_link", { url }),
   openItem: (id, file) => invoke("open_item", { id, file: file ?? null }),
   listScopes: () => invoke("list_scopes"),
   saveScope: (client, target, scope) => invoke("save_scope", { client, target, scope }),

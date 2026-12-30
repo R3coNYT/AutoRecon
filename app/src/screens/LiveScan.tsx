@@ -3,8 +3,9 @@ import { useEffect, useRef, useState } from "react";
 import { ScanBanner } from "../components/ScanOutcome";
 import { Header, Notice, RiskTag } from "../components/ui";
 import { duration, plural } from "../lib/format";
+import { message } from "../lib/backend";
 import { NMAP_MODES } from "../lib/options";
-import { isActive, type Host, type ScanState, type StepState } from "../lib/scanState";
+import { canResume, isActive, type Host, type ScanState, type StepState } from "../lib/scanState";
 
 const STEP_ICON = {
   running: <LoaderCircle size={14} className="spin" />,
@@ -83,10 +84,11 @@ function Waterfall({ host, elapsed }: { host: Host; elapsed: number }) {
   );
 }
 
-export function LiveScan(props: { scan: ScanState; onStop: () => void; onReport: () => void; onAgain: () => void }) {
+export function LiveScan(props: { scan: ScanState; onStop: () => void; onReport: () => void; onAgain: () => void; onResume: () => Promise<void> }) {
   const { scan } = props;
   const [selected, setSelected] = useState<string | null>(null);
   const [confirming, setConfirming] = useState(false);
+  const [failure, setFailure] = useState<string | null>(null);
   const [onlyProblems, setOnlyProblems] = useState(false);
   const logRef = useRef<HTMLDivElement>(null);
   const following = useRef(true);
@@ -133,12 +135,26 @@ export function LiveScan(props: { scan: ScanState; onStop: () => void; onReport:
               </button>
             )
           ) : (
-            <button className="button" onClick={props.onAgain}>
-              Scan again
-            </button>
+            <>
+              {canResume(scan) && (
+                <button
+                  className="button"
+                  onClick={() => {
+                    setFailure(null);
+                    props.onResume().catch((error) => setFailure(message(error)));
+                  }}
+                >
+                  Finish the scan
+                </button>
+              )}
+              <button className="button" onClick={props.onAgain}>
+                Scan again
+              </button>
+            </>
           )
         }
       />
+      {failure && <Notice kind="error">{failure}</Notice>}
       <ScanBanner scan={scan} onReport={props.onReport} />
       <div className="live">
         {scan.hosts.length > 1 && (
@@ -166,7 +182,9 @@ export function LiveScan(props: { scan: ScanState; onStop: () => void; onReport:
         )}
         <div className="live-main">
           {host?.error && <Notice kind="error">{host.error}</Notice>}
-          {host ? (
+          {host?.result && !host.steps.length ? (
+            <p className="empty">Analyzed before this scan was interrupted. Its results are kept.</p>
+          ) : host ? (
             <Waterfall host={host} elapsed={scan.elapsed} />
           ) : (
             <p className="empty">{scan.ai ? "The AI runs this scan. Its commands are in the log." : !active ? "No step was run." : scan.outputDir ? "Looking for hosts…" : "Starting the engine…"}</p>
