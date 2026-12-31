@@ -253,7 +253,8 @@ def refresh_pdf(folder: Path):
     """Write report.pdf again if a decision was made since, or if it does not exist. Its network maps are kept."""
     from core import pdf_maps
     pdf, choices = folder / "report.pdf", folder / history.DECISIONS
-    if pdf.exists() and not (choices.exists() and choices.stat().st_mtime > pdf.stat().st_mtime):
+    # The same time counts as newer: both files can be written in the same instant
+    if pdf.exists() and not (choices.exists() and choices.stat().st_mtime >= pdf.stat().st_mtime):
         return
     report, temporary = history.read(folder), folder / "report.pdf.tmp"
     try:

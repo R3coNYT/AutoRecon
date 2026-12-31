@@ -1,4 +1,5 @@
 """Previous scans, decisions about findings, and what changed between two scans."""
+import os
 import copy
 import json
 import zipfile
@@ -240,6 +241,15 @@ def test_the_pdf_has_decisions_changes_and_advice(folder, tmp_path):
     before = (folder / "report.pdf").stat().st_mtime_ns
     review.refresh_pdf(folder)
     assert (folder / "report.pdf").stat().st_mtime_ns == before  # already up to date
+
+
+def test_a_decision_made_in_the_same_instant_reaches_the_pdf(folder):
+    review.refresh_pdf(folder)
+    review.decide(folder, SQLI, "false_positive", "Not real")
+    for name in ("report.pdf", history.DECISIONS):
+        os.utime(folder / name, (1_800_000_000, 1_800_000_000))
+    review.refresh_pdf(folder)
+    assert "Not real" in text_of(folder / "report.pdf")
 
 
 def test_a_new_pdf_keeps_the_maps(folder, tmp_path):
