@@ -132,9 +132,10 @@ def _extract_cve(cve: dict) -> dict | None:
     }
 
 
-def lookup_nvd(keyword: str, timeout: int = 30, limit: int = 200) -> list[dict]:
+def lookup_nvd(keyword: str, timeout: int = 30, limit: int = 200, problem=None) -> list[dict]:
     """
     Search NVD for CVEs matching *keyword* (e.g. 'OpenSSH 8.4').
+    problem(reason): called when NVD gave no answer, which must not look like a clean result.
     Returns a list of flat CVE dicts — same structure as Centralized.
     """
     if not keyword or len(keyword.strip()) < 3:
@@ -151,6 +152,8 @@ def lookup_nvd(keyword: str, timeout: int = 30, limit: int = 200) -> list[dict]:
         r.raise_for_status()
         data = r.json()
     except Exception:
+        if problem:
+            problem(f"NVD did not answer about {keyword}")
         return []
 
     out: list[dict] = []

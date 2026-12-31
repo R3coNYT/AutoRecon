@@ -17,7 +17,7 @@ from core.result_browser import browse_results
 from core.client_folder_select import select_or_create_client_folder
 from core.engine import EngineBusy, engine_version, scan_lock
 from core.report_text import print_summary
-from core.scan_prep import check_target, prepare_output_dir, safe_name
+from core.scan_prep import check_target, interrupted, prepare_output_dir, safe_name
 from core.stop import CTRL_C
 from core import ai_providers
 from core import app_jobs
@@ -198,14 +198,34 @@ def _edit_scope(client, target):
     return file if scope else None
 
 
+def _ask_resume(folder, target):
+    """Whether to finish the scan of this folder, when it was interrupted. None to go back."""
+    try:
+        report = interrupted(folder, target)
+    except ValueError:
+        return False
+    done, total = len(report["subdomains"]), len(report["resume"]["hosts"])
+    choice = questionary.select(
+        f"The last scan of this target was interrupted: {done} of {total} hosts are finished.",
+        choices=[questionary.Choice("Finish it, with the same options", value="resume"),
+                 questionary.Choice("Start again, and keep it with the previous scans", value="new"),
+                 questionary.Choice("⬅ Back", value="back")],
+        pointer="➤",
+    ).ask()
+    return {"resume": True, "new": False}.get(choice)
+
+
 def _prepare_and_scan(client_folder, target):
     try:
         check_target(target)
+        resume = _ask_resume(client_folder / safe_name(target), target)
+        if resume is None:
+            return
         scope_file = _edit_scope(client_folder.name, target)
-        options = _choose_options(client_folder / safe_name(target), scopes.load(client_folder.name, target))
+        options = ["--resume"] if resume else _choose_options(client_folder / safe_name(target), scopes.load(client_folder.name, target))
         if options is None:
             return
-        output_dir = prepare_output_dir(client_folder, target)
+        output_dir = client_folder / safe_name(target) if resume else prepare_output_dir(client_folder, target)
     except ValueError as e:
         console.print(f"\n[bold red]{e}[/bold red]")
         return
@@ -472,7 +492,7 @@ def _ask_language(current):
     names = ["english", "french", "spanish", "german", "italian", "portuguese"]
     if current not in names:
         names.append(current)
-    return questionary.select("Language of the AI reports:", choices=[
+    return questionary.select("Language of the AI reports, and of how to fix each finding (French or English):", choices=[
         questionary.Choice(name.capitalize(), name) for name in names], default=current, pointer="➤").ask()
 
 

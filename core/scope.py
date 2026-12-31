@@ -4,13 +4,14 @@ and what is forbidden. The CLI, the app and the scan all use this file.
 
 A scope is a dictionary:
   targets       pages, names, *.names, addresses and ranges. When there are some, nothing else is scanned
-  credentials   {url, login, password} of accounts to test with
+  credentials   {url, login, kind, password} of accounts to test with. kind says what "password" holds: a password, the
+                cookies of an open session ("a=1; b=2"), or a token ("eyJ…", or "X-API-Key: …" for another header)
   technologies  known software, such as "PostgreSQL 18.1"
   outOfScope    same as targets, never contacted. Other words ("OVH") are only shown in the report
   rules         names of RULES, which the scan applies
   forbidden     the rules in the words of the client, shown in the report
 
-It is saved outside the results, which people share, because it holds passwords.
+It is saved outside the results, which people share, because it holds passwords and sessions.
 """
 import ipaddress
 import json
@@ -26,13 +27,15 @@ from urllib.parse import unquote, urljoin, urlsplit
 import requests
 
 from core.engine import ROOT
-from core.login import acting
+from core.login import HEADER as _HEADER, acting, cookies_of, header_of
 
 log = logging.getLogger("recon-audit")
 
 FOLDER = ROOT / "scopes"
 EMPTY = {"targets": [], "credentials": [], "technologies": [], "outOfScope": [], "rules": [], "forbidden": []}
 MAX_ITEMS, MAX_LENGTH = 500, 1000
+
+KINDS = ("password", "cookie", "token")
 
 # Name: (words for people, how a client may write it)
 RULES = {
@@ -185,28 +188,62 @@ def clean(data: dict, saved: dict | None = None) -> dict:
         Entry(item)
     scope["rules"] = [rule for rule in RULES if rule in (data.get("rules") or [])]
 
-    known = {(c["url"], c["login"]): c["password"] for c in (saved or {}).get("credentials", [])}
+    known = {(c["url"], c["login"], c["kind"]): c["password"] for c in (saved or {}).get("credentials", [])}
     accounts = {}
     for item in data.get("credentials") or []:
         url, login = str(item.get("url") or "").strip(), str(item.get("login") or "").strip()
-        password = item.get("password") or known.get((url, login))
-        if not url and not login and not password:
+        # Scopes saved before the engine 1.5 only have passwords
+        kind, given = item.get("kind") or "password", str(item.get("password") or "").strip()
+        if kind not in KINDS:
+            raise ValueError(f"Unknown kind of account: {kind}")
+        if not url and not login and not given:
             continue
         if "://" not in url:
             url = f"https://{url}"
         if not urlsplit(url).hostname or Entry(url).suffix:
-            raise ValueError(f"Enter the page where “{login}” signs in.")
-        password = password or known.get((url, login))
-        if not login or not password:
-            raise ValueError(f"Enter the login and the password for {url}.")
-        accounts[url, login] = {"url": url, "login": login, "password": str(password)}
+            raise ValueError(f"Enter the page where “{login or 'the account'}” signs in.")
+        # A session has no login: the name only tells it apart in the report
+        login = login or ("" if kind == "password" else f"with a {kind}")
+        secret = _secret(kind, given) if given else known.get((url, login, kind))
+        if not login or not secret:
+            raise ValueError(f"Enter the login and the password for {url}." if kind == "password" else f"Enter the {kind} for {url}.")
+        accounts[url, login] = {"url": url, "login": login, "kind": kind, "password": secret}
     scope["credentials"] = list(accounts.values())
     return {key: scope[key] for key in EMPTY}
 
 
+def _secret(kind: str, text: str) -> str:
+    """A password, cookies or a token as they were pasted, written in one way."""
+    if kind == "password":
+        return text
+    if re.search(r"[\x00-\x1f\x7f]", text) or not text.isascii():
+        raise ValueError(f"This {kind} has characters that a browser would not send. Copy it again, on one line.")
+    if kind == "cookie":
+        text = re.sub(r"^cookie:\s*", "", text, flags=re.I)
+        if not cookies_of(text):
+            raise ValueError("Cookies are written name=value, separated by semicolons.")
+        return text
+    text = re.sub(r"^(?:authorization:\s*)?bearer\s+", "", text, flags=re.I)
+    if " " in text and not _HEADER.match(text):
+        raise ValueError("Enter only the token, or a whole header such as “X-API-Key: …”.")
+    return text
+
+
+def secrets_of(scope: dict | None) -> list[str]:
+    """Every text of the accounts that must be hidden, longest first. Short ones would hide ordinary words."""
+    found = set()
+    for c in (scope or {}).get("credentials", []):
+        found.add(c["password"])
+        if c["kind"] == "cookie":
+            found |= {value for _, value in cookies_of(c["password"])}
+        elif c["kind"] == "token":
+            found.add(header_of(c["password"])[1].split(" ")[-1])
+    return sorted((secret for secret in found if len(secret) >= 5), key=len, reverse=True)
+
+
 def public(scope: dict) -> dict:
-    """Without the passwords."""
-    return {**scope, "credentials": [{"url": c["url"], "login": c["login"]} for c in scope["credentials"]]}
+    """Without the passwords, cookies and tokens."""
+    return {**scope, "credentials": [{"url": c["url"], "login": c["login"], "kind": c["kind"]} for c in scope["credentials"]]}
 
 
 def summary(scope: dict) -> str:
@@ -280,6 +317,8 @@ _SECTIONS = [
 ]
 _LOGIN = re.compile(r"\b(?:login|user(?:name)?|utilisateur|identifiant|compte|e-?mail)\s*[:=]\s*(\S+)", re.I)
 _PASSWORD = re.compile(r"\b(?:mdp|mot de passe|pass(?:word|wd)?|pwd)\s*[:=]\s*(\S+)", re.I)
+# A session: "cookie: a=1; b=2" goes to the end of the line, "token: …" too because it can be a header
+_SESSION = re.compile(r"(?:^|(?<=[\s,;(#]))(cookies?|token|jeton|bearer)\s*[:=]\s*(.+?)\s*$", re.I)
 _SAVED = "(saved)"
 
 
@@ -298,7 +337,8 @@ def _heading(line: str) -> tuple[str, str] | None:
 def parse(text: str) -> dict:
     """
     Read a brief written by people, in English or in French: a title for each part (Targets, Technologies, Out of scope,
-    Forbidden, Credentials), then one entry per line. "login: x / password: y" on the line of a page is an account.
+    Forbidden, Credentials), then one entry per line. "login: x / password: y" on the line of a page is an account, and so is
+    "login: x / cookie: a=1; b=2" or "login: x / token: y".
     """
     scope = {key: [] for key in EMPTY}
     section, page = "targets", None
@@ -313,15 +353,20 @@ def parse(text: str) -> dict:
             continue
         entry = re.split(r"\s#", line, maxsplit=1)[0].strip()
         if section in ("targets", "credentials"):
-            login, password = _LOGIN.search(line), _PASSWORD.search(line)
-            address = _find_address(_LOGIN.split(entry)[0].strip())
+            session = _SESSION.search(line)
+            # What follows can look like an address, and must not be read as a target
+            before = line[:session.start()] if session else line
+            login, password = _LOGIN.search(before), _PASSWORD.search(before)
+            starts = [found.start() for found in (login, password, session) if found]
+            address = _find_address(entry[:min(starts)].strip() if starts else entry)
             page = address or page
             if address and section == "targets":
                 scope["targets"].append(address)
-            if login and password and page:
-                password = password[1] if password[1] != _SAVED else None
-                scope["credentials"].append({"url": page if "://" in page else f"https://{page}", "login": login[1].rstrip(",;"),
-                                             "password": password})
+            if page and (session or login and password):
+                kind = "password" if not session else "cookie" if session[1].lower().startswith("cookie") else "token"
+                secret = session[2] if session else password[1]
+                scope["credentials"].append({"url": page if "://" in page else f"https://{page}", "login": login[1].rstrip(",;") if login else "",
+                                             "kind": kind, "password": secret if secret != _SAVED else None})
         elif section == "outOfScope":
             address = _find_address(entry)
             scope["outOfScope"] += [address] if address and "," not in entry else \
@@ -338,11 +383,11 @@ def parse(text: str) -> dict:
 
 
 def to_text(scope: dict) -> str:
-    """The scope as parse() reads it, to edit it in the CLI. Saved passwords are not shown."""
+    """The scope as parse() reads it, to edit it in the CLI. Saved passwords, cookies and tokens are not shown."""
     said = parse("Forbidden\n" + "\n".join(scope["forbidden"]))["rules"]
     parts = [
         ("Targets", scope["targets"]),
-        ("Credentials", [f"{c['url']} # login: {c['login']} / password: {_SAVED}" for c in scope["credentials"]]),
+        ("Credentials", [f"{c['url']} # " + (f"login: {c['login']} / " if " " not in c["login"] else "") + f"{c['kind']}: {_SAVED}" for c in scope["credentials"]]),
         ("Technologies", scope["technologies"]),
         ("Out of scope", scope["outOfScope"]),
         ("Forbidden", [*scope["forbidden"], *(RULES[rule][0] for rule in scope["rules"] if rule not in said)]),
@@ -505,12 +550,12 @@ class Scope:
         return None
 
     def report(self) -> dict:
-        """What goes into report.json. Never a password."""
-        states = {(a.url, a.login): {"state": a.state, "reason": a.reason} for a in self.accounts}
+        """What goes into report.json. Never a password, a cookie nor a token."""
+        states = {(a.url, a.login): {"state": a.state, "reason": a.reason or a.doubt} for a in self.accounts}
         return {
             **public(self.data),
             "rules": [RULES[rule][0] for rule in self.data["rules"]],
-            "credentials": [{"url": c["url"], "login": c["login"],
+            "credentials": [{"url": c["url"], "login": c["login"], "kind": c["kind"],
                              **states.get((c["url"], c["login"]), {"state": "unused", "reason": "Its host was not scanned"})}
                             for c in self.data["credentials"]],
             "skipped": [{"host": host, "reason": reason} for host, reason in self.skipped.items()],

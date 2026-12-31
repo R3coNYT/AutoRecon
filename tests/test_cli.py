@@ -76,6 +76,23 @@ def test_new_target(menu, monkeypatch):
                       "--max-pages", "150", "--output-dir", str(out), "--nmap-mode", "auto", "--pdf"]]
 
 
+def test_finishing_an_interrupted_scan(menu, monkeypatch):
+    client, calls = menu
+    out = client / "192.0.2.0_24"
+    out.mkdir()
+    (out / "report.json").write_text(json.dumps({"input_target": "192.0.2.0/24", "partial": True, "subdomains": {"192.0.2.1": {}},
+                                                 "resume": {"hosts": ["192.0.2.1", "192.0.2.2"], "options": {}}}))
+    prompts = Answers("➕ Add a target", "192.0.2.0/24", "resume", False)
+    monkeypatch.setattr(AutoRecon, "questionary", prompts)
+    AutoRecon.handle_recon()
+    assert "1 of 2 hosts" in " ".join(prompts.questions)
+    assert calls[0][-3:] == ["--output-dir", str(out), "--resume"] and (out / "report.json").exists() and not (out / "backup").exists()
+
+    monkeypatch.setattr(AutoRecon, "questionary", Answers("➕ Add a target", "192.0.2.0/24", "new", False, "start"))
+    AutoRecon.handle_recon()
+    assert "--resume" not in calls[1] and list((out / "backup").glob("*.zip"))
+
+
 def test_scanning_again_archives_the_previous_scan(menu, monkeypatch):
     client, calls = menu
     out = client / "example.com"
@@ -315,11 +332,11 @@ def test_domain_report(offline, tmp_path):
     result = audit("example.com", tmp_path)
     assert result == {"base_dir": tmp_path, "json": tmp_path / "report.json", "pdf": None, "ai": None}
     report = json.loads((tmp_path / "report.json").read_text(encoding="utf-8"))
-    assert list(report) == ["input_target", "is_ip", "reverse_dns", "generated_at", "subdomains"]
+    assert list(report) == ["input_target", "is_ip", "reverse_dns", "generated_at", "nmap", "subdomains"]
     assert list(report["subdomains"]) == ["example.com", "www.example.com"]
     host = report["subdomains"]["example.com"]
     assert [p["port"] for p in host["nmap_structured"]["open_ports"]] == [22, 80]
-    assert len(host) == 39
+    assert len(host) == 40
     assert sorted(p.name for p in (tmp_path / "nmap").iterdir()) == [
         "nmap_example.com.json", "nmap_example.com.txt", "nmap_example.com.xml",
         "nmap_www.example.com.json", "nmap_www.example.com.txt", "nmap_www.example.com.xml"]

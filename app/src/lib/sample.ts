@@ -2,7 +2,8 @@ import type { Backend } from "./backend";
 import * as mock from "./mock";
 import { reports } from "./mock";
 import { simulateScan } from "./simulator";
-import type { EngineEvent, EngineStatus, JobEvent, JobRequest, SavedScope, SetupStep } from "./types";
+import { toHandle } from "./findings";
+import type { EngineEvent, EngineStatus, FindingCounts, JobEvent, JobRequest, SavedScope, SetupStep } from "./types";
 
 /** Stands in for the shell in a browser. */
 export function createSampleBackend(): Backend {
@@ -10,7 +11,7 @@ export function createSampleBackend(): Backend {
   let stop = () => {};
   let sendJob: (event: JobEvent) => void = () => {};
   let jobTimer: ReturnType<typeof setInterval>;
-  let { settings, tools, maps } = mock;
+  let { settings, tools, maps, examinations } = mock;
   let scopes: SavedScope[] = [];
   // ?engine=missing, outdated or incomplete shows the other states
   let engine = (new URLSearchParams(location.search).get("engine") ?? "current") as EngineStatus["state"];
@@ -56,13 +57,43 @@ export function createSampleBackend(): Backend {
     stopEngineInstall: async () => stopSetup(),
     restartAsAdmin: async () => {},
     listResults: async () => ({ clients: [...new Set(reports.map((report) => report.client!))], reports }),
-    readReport: async (id) => reports.find((report) => report.id === id) ?? reports[0],
+    readReport: async (id, version) => {
+      const report = reports.find((one) => one.id === id) ?? reports[0];
+      const scan = examinations[id]?.scans.find((one) => one.id === version);
+      return scan ? { ...report, generatedAt: scan.date } : report;
+    },
+    examine: async (id, version) => {
+      const known = examinations[id];
+      return version ? { ...known, changes: null, comparable: [] } : known;
+    },
+    decide: async (id, { key, state, note }) => {
+      const findings = examinations[id].findings.map((one) => (one.key === key ? { ...one, state, note, reopened: "" as const } : one));
+      examinations = { ...examinations, [id]: { ...examinations[id], findings } };
+      return examinations[id];
+    },
+    countFindings: async () =>
+      Object.fromEntries(
+        Object.entries(examinations).map(([id, known]) => {
+          const counts: FindingCounts[string] = {};
+          for (const { severity } of known.findings.filter(toHandle)) counts[severity] = (counts[severity] ?? 0) + 1;
+          return [id, counts];
+        }),
+      ),
+    preparePdf: async () => {},
+    readFile: async (_, file) => {
+      // A server of the sample mode can hold some files
+      const answer = await fetch(`sample/${file}`);
+      if (!answer.ok || answer.headers.get("content-type")?.includes("html")) throw new Error("Sample data has no real file.");
+      return answer.arrayBuffer();
+    },
+    saveCopy: async () => false,
+    openLink: async (url) => void window.open(url, "_blank", "noopener"),
     openItem: async () => {
       throw new Error("Sample data has no real file.");
     },
     listScopes: async () => scopes,
     saveScope: async (client, target, scope) => {
-      const credentials = scope.credentials.map(({ url, login }) => ({ url, login }));
+      const credentials = scope.credentials.map(({ url, login, kind }) => ({ url, login, kind }));
       return (scopes = [...scopes.filter((s) => s.client !== client || s.target !== target), { client, target, scope: { ...scope, credentials } }]);
     },
     parseScope: async () => mock.scope,

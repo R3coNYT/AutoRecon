@@ -13,11 +13,11 @@ from bs4 import BeautifulSoup
 log = logging.getLogger("recon-audit")
 UA = {"User-Agent": "ReconAudit/1.0"}
 
+# Not here: the identifiers that a site gives to its visitors by design, such as a Google OAuth client ID
 SECRET_PATTERNS = [
     ("AWS Access Key",      r"AKIA[0-9A-Z]{16}"),
     ("AWS Secret Key",      r"(?i)aws.{0,20}secret.{0,20}['\"][0-9a-zA-Z/+]{40}['\"]"),
     ("Google API Key",      r"AIza[0-9A-Za-z\-_]{35}"),
-    ("Google OAuth",        r"[0-9]+-[0-9A-Za-z_]{32}\.apps\.googleusercontent\.com"),
     ("GitHub Token",        r"ghp_[0-9a-zA-Z]{36}|github_pat_[0-9a-zA-Z_]{82}"),
     ("Bearer Token",        r"(?i)bearer\s+[a-zA-Z0-9\-_=]{20,}"),
     ("Private Key",         r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----"),

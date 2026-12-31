@@ -36,6 +36,12 @@ def test_http_methods(url: str, timeout: int = 8) -> dict:
     except Exception:
         pass
 
+    # Many sites answer their usual page whatever the method: only another answer says that the method does something
+    try:
+        usual = requests.get(url, timeout=timeout, headers={"User-Agent": "ReconAudit/1.0"}, allow_redirects=False)
+    except requests.RequestException:
+        return {"url": url, "findings": findings, "vulnerable": bool(findings)}
+
     # Actively probe TRACE and PUT (safe probes)
     for method in ["TRACE", "PUT"]:
         if any(f["method"] == method for f in findings):
@@ -43,11 +49,14 @@ def test_http_methods(url: str, timeout: int = 8) -> dict:
         try:
             r = requests.request(
                 method, url, timeout=timeout,
-                headers={"User-Agent": "ReconAudit/1.0"},
+                headers={"User-Agent": "ReconAudit/1.0", "X-Recon-Probe": "recon-probe-7c1d"},
                 data=b"recon-probe" if method == "PUT" else None,
                 allow_redirects=False,
             )
-            if r.status_code not in (405, 501, 400, 403, 404):
+            # TRACE sends the request back. PUT says that it wrote something
+            accepted = "recon-probe-7c1d" in r.text if method == "TRACE" else \
+                r.status_code in (200, 201, 204) and (r.status_code, r.content) != (usual.status_code, usual.content)
+            if accepted:
                 findings.append({
                     "url": url,
                     "method": method,

@@ -31,7 +31,12 @@ import re
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs
 
+from core.crawler import KEPT_HTML
+
 log = logging.getLogger("recon-audit")
+
+# Pages tested in full, up to two minutes each. The others get a quick look
+MAX_THOROUGH = 15
 
 # Resolve the AutoRecon project root (core/../)
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -79,6 +84,8 @@ def _run_sqlmap(
     extra_args: list[str] | None = None,
     forms: bool = True,
     gentle: bool = False,
+    smart: bool = True,
+    problem=None,
 ) -> list[dict]:
     """
     Run sqlmap against a single URL and return a list of finding dicts.
@@ -108,7 +115,7 @@ def _run_sqlmap(
         "--timeout", str(timeout),
         "--retries", "1",
         "--threads", "1" if gentle else "3",
-        "--smart",           # skip targets that clearly don't have injection points
+        *(["--smart"] if smart else []),  # only a quick look first: it misses real injections, but takes seconds
         "--no-cast",         # faster, less noise
         "--technique", "BEUS",  # Boolean, Error, Union, Stacked — skip time-based (T)
     ]
@@ -127,6 +134,8 @@ def _run_sqlmap(
         )
     except subprocess.TimeoutExpired:
         log.warning("SQLmap timed out for %s", url)
+        if problem:
+            problem("sqlmap did not have the time to finish on some pages")
         return []
     except Exception as exc:
         log.warning("SQLmap execution failed for %s: %s", url, exc)
@@ -186,6 +195,7 @@ def scan_sqli(
     forms: bool = True,
     gentle: bool = False,
     extra_args: list[str] | None = None,
+    problem=None,
 ) -> list[dict]:
     """
     Run SQLmap against all crawled pages that have injectable surfaces.
@@ -197,6 +207,7 @@ def scan_sqli(
         forms:      False to leave the forms alone and only test the parameters of the addresses.
         gentle:     Fewer tests, one at a time.
         extra_args: More arguments for sqlmap.
+        problem:    Called with a reason when a page could not be tested to the end.
 
     Returns:
         List of finding dicts with keys:
@@ -213,6 +224,7 @@ def scan_sqli(
 
     # Deduplicate URLs — one sqlmap run per URL (--forms covers in-page forms too)
     seen_urls: set[str] = set()
+    tested: set[tuple] = set()
     findings: list[dict] = []
 
     for page in pages:
@@ -230,8 +242,14 @@ def scan_sqli(
                    ".css", ".js", ".woff", ".woff2", ".ttf", ".pdf"):
             continue
 
-        if not forms and not _has_injectable_surface(url):
+        html = page.get("html")
+        has_form = forms and (html is None or len(html) >= KEPT_HTML or "<form" in html.lower())
+        if not has_form and not _has_injectable_surface(url):
             continue
-        findings.extend(_run_sqlmap(url, sqli_out, timeout, extra_args, forms, gentle))
+        # The first addresses are tested in full, once for each set of parameters: ?id=1 and ?id=2 run the same code
+        kind = (parsed.netloc, parsed.path, *sorted(parse_qs(parsed.query, keep_blank_values=True)))
+        smart = gentle or kind in tested or len(tested) >= MAX_THOROUGH
+        tested.add(kind)
+        findings.extend(_run_sqlmap(url, sqli_out, timeout, extra_args, has_form, gentle, smart, problem))
 
     return findings

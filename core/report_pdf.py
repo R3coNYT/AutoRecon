@@ -16,9 +16,9 @@ from reportlab.lib.utils import ImageReader
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import (BaseDocTemplate, CondPageBreak, Flowable, Frame, Image, KeepTogether, NextPageTemplate,
-                                PageBreak, PageTemplate, Paragraph, Spacer, Table, TableStyle)
+                                PageBreak, PageTemplate, Paragraph, Preformatted, Spacer, Table, TableStyle)
 
-from core import findings as fi
+from core import advice, findings as fi, review
 
 log = logging.getLogger("recon-audit")
 
@@ -136,6 +136,8 @@ HEAD = _style("head", 7.5, 10, MUTED, BOLD)
 H1 = _style("h1", 20, 25, font=BOLD, spaceBefore=30, spaceAfter=8)
 H2 = _style("h2", 13, 17, font=BOLD, spaceBefore=16, spaceAfter=5)
 H3 = _style("h3", 10, 14, font=BOLD, spaceBefore=11, spaceAfter=3)
+STEP = _style("step", 9, 13, leftIndent=14, firstLineIndent=-14)
+STRONG = _style("strong", 9, 13, font=BOLD)
 NUMBER = _style("number", 17, 21, font=BOLD)
 
 
@@ -414,7 +416,7 @@ def draw_footer(canvas, number, target="", identity=None):
 
 # ── Summary ───────────────────────────────────────────────────────────────────
 
-def _summary(report, hosts, every, pages) -> list:
+def _summary(report, hosts, every, pages, changes, aside) -> list:
     counts = Counter(f["severity"] for _, f in every)
     urgent = counts["critical"] + counts["high"]
     if not hosts:
@@ -433,6 +435,12 @@ def _summary(report, hosts, every, pages) -> list:
         verdict += f" The highest risk score is {score} out of 100 ({str(risk.get('level')).lower()}), on {worst}."
 
     story = [Heading("Summary", H1, "summary", 0), P(verdict, _style("verdict", 11.5, 17, SOFT)), Spacer(1, 14), SeverityBar(counts)]
+    if changes:
+        story += [Spacer(1, 10), Paragraph(f"Since the scan of {escape(fi.date_text(changes['date']))}: {_change_counts(changes)}. "
+                                           f"<a href=\"#changes\"><b>See page {pages.get('changes', '')}</b></a>", BODY)]
+    if aside:
+        story += [Spacer(1, 6), Paragraph(f"{plural(aside, 'finding')} set aside by hand and not counted here. "
+                                          f"<a href=\"#aside\"><b>See page {pages.get('aside', '')}</b></a>", BODY)]
     if report.get("partial"):
         story += [Spacer(1, 10), notice("This scan was stopped before the end. Only the finished hosts are in this report.")]
 
@@ -515,12 +523,67 @@ def _scope(scope) -> list:
     ]
 
 
+# ── Changes ───────────────────────────────────────────────────────────────────
+
+def _change_counts(changes) -> str:
+    return ", ".join([f"{len(changes['new'])} new", f"{changes['known']} still there", f"{len(changes['gone'])} no longer found",
+                      *([f"{len(changes['unchecked'])} not checked again"] if changes["unchecked"] else [])])
+
+
+def _changes(changes, every) -> list:
+    """What is different from the previous scan of this target."""
+    if not changes:
+        return []
+    cells = lambda f: [severity(f["severity"]), P(f["title"], SMALL, 200), [P(f["host"], SMALL), f["where"] and link(f["where"], limit=160) or Spacer(1, 0)]]
+    new = [[*cells(f), changes["new"][f["key"]] and P(f"{changes['new'][f['key']]}.", MUTE, 200) or ""] for _, f in every if f["key"] in changes["new"]]
+    unchecked = [[*cells(f), P(f["reason"], SMALL, 200)] for f in changes["unchecked"]]
+    widths = [12, 38, 28, 22]
+    return [
+        PageBreak(), Heading("Changes", H1, "changes", 0),
+        P(f"Compared with the scan of {fi.date_text(changes['date'])}: {_change_counts(changes)}.", MUTE),
+        *titled("New", table(["Severity", "Finding", "Where", "About the previous scan"], new, widths)),
+        *titled("No longer found", [P("This scan looked for them again and did not find them.", MUTE),
+                                    *table(["Severity", "Finding", "Where"], [cells(f) for f in changes["gone"]], [12, 50, 38])] if changes["gone"] else []),
+        *titled("Not checked again", [P("This scan cannot tell whether they are fixed.", MUTE),
+                                      *table(["Severity", "Finding", "Where", "Reason"], unchecked, widths)] if unchecked else []),
+    ]
+
+
 # ── Findings ──────────────────────────────────────────────────────────────────
 
-def _findings(hosts, every) -> list:
+def _code(example) -> Table:
+    """A few lines to copy, in a pale box."""
+    text = Preformatted(example["code"], ParagraphStyle("code", fontName="Courier", fontSize=7.5, leading=10.5, textColor=TEXT))
+    made = Table([[[P(example["for"], HEAD), text]]], colWidths=[INNER])
+    made.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), RAISED), ("ROUNDEDCORNERS", [4] * 4), ("LEFTPADDING", (0, 0), (-1, -1), 10),
+                              ("TOPPADDING", (0, 0), (-1, -1), 6), ("BOTTOMPADDING", (0, 0), (-1, -1), 7)]))
+    return made
+
+
+def _advice(category, lang) -> list:
+    """What this kind of finding means and what to do, in the language of the reports."""
+    known, words = advice.of(category, lang), advice.LABELS[lang]
+    steps = [Paragraph(f"{number}.&nbsp;&nbsp;{escape(step)}", STEP) for number, step in enumerate(known["steps"], 1)]
+    return [P(known["meaning"]), Spacer(1, 5), KeepTogether([P(words["fix"], STRONG), *steps]),
+            *([Spacer(1, 4), _code(known["example"])] if known["example"] else []),
+            Spacer(1, 5), KeepTogether([P(words["check"], STRONG), P(known["check"])]), Spacer(1, 7)]
+
+
+def _set_aside(aside) -> list:
+    """Findings that someone looked at and decided not to deal with."""
+    if not aside:
+        return []
+    rows = [[severity(f["severity"]), [P(f["title"], SMALL, 200), P(f["evidence"], MUTE, 200)], [P(name, SMALL), f["where"] and link(f["where"], limit=160) or Spacer(1, 0)],
+             [Label(review.STATES[f["state"]], "none"), P(f["note"], SMALL, review.MAX_NOTE)]] for name, f in aside]
+    return [CondPageBreak(5 * cm), Heading("Set aside", H2, "aside", 1),
+            P("Someone looked at these findings and decided that they need no work. They are not counted in this report, but the risk score "
+              "of the hosts still includes them.", MUTE), Spacer(1, 3), *table(["Severity", "Finding", "Where", "Decision"], rows, [12, 34, 26, 28])]
+
+
+def _findings(hosts, every, aside, lang) -> list:
     story = [PageBreak(), Heading("Findings", H1, "findings", 0)]
     if not every:
-        return story + [P("The checks that ran found nothing to report.")]
+        return story + [P("Nothing is left to deal with." if aside else "The checks that ran found nothing to report."), *_set_aside(aside)]
     story.append(P("Grouped by type, the most serious first. Each group says what the problem is and how to fix it.", MUTE))
     categories = {}
     for name, f in every:
@@ -528,39 +591,44 @@ def _findings(hosts, every) -> list:
     rank = lambda item: min(fi.SEVERITIES.index(f["severity"]) for _, f in item[1])
     for category, items in sorted(categories.items(), key=rank):
         items.sort(key=lambda item: fi.SEVERITIES.index(item[1]["severity"]))
-        meaning, fix = fi.ADVICE[category]
         rows = []
         for name, f in items:
             text = [P(f["title"], SMALL, 200)]
             if f["evidence"]:
                 text.append(P(f["evidence"], MUTE, 420))
+            if f["fix"]:
+                text.append(P(f"Fix: {f['fix']}", SMALL, 400))
             text += [link(url, style=MUTE, limit=110) for url in f["links"]]
-            if not f["confirmed"]:
+            if f["note"]:
+                text.append(P(f"Note: {f['note']}", SMALL, review.MAX_NOTE))
+            if f["state"] == "confirmed":
+                text.append(P("Confirmed by hand", SMALL))
+            elif not f["confirmed"]:
                 text.append(P("To confirm by hand", ParagraphStyle("doubt", parent=MUTE, textColor=TONES["potential"][1])))
             place = [_inside(f"host-{name}", name)]
             if f["where"]:
                 place.append(link(f["where"], limit=220))
             rows.append([severity(f["severity"]), text, place])
-        story += [CondPageBreak(5 * cm), Heading(category, H2, f"category-{category}", 1), P(meaning), Spacer(1, 3),
-                  Paragraph(f"<b>How to fix it.</b> {escape(fix)}", BODY), Spacer(1, 6),
+        story += [CondPageBreak(5 * cm), Heading(category, H2, f"category-{category}", 1), *_advice(category, lang),
                   *table(["Severity", "Finding", "Where"], rows, [12, 50, 38])]
         if category == "Vulnerable software":
-            story += _cves(hosts)
-    return story
+            story += _cves(hosts, items)
+    return story + _set_aside(aside)
 
 
-def _cves(hosts) -> list:
+def _cves(hosts, items) -> list:
     services = {}
-    for host in hosts.values():
-        for cve in host.get("cves") or []:
-            services.setdefault(cve.get("service") or "the detected software", {})[cve.get("id")] = cve
+    for name, f in items:
+        for cve in fi.cves_of(hosts[name], f):
+            services.setdefault(f["service"], {})[cve.get("id")] = cve
     story = []
     for service, cves in services.items():
-        ordered = sorted(cves.values(), key=lambda cve: (not cve.get("exploited_in_wild"), -(fi.cvss(cve) or 0)))
+        ordered = sorted(cves.values(), key=fi.danger)
         rows = []
         for cve in ordered[:MAX_CVES]:
             score = fi.cvss(cve)
-            notes = [text for text, true in (("Used in real attacks.", cve.get("exploited_in_wild")),
+            risk = fi.attack_risk(cve)
+            notes = [text for text, true in ((f"{risk[:1].upper()}{risk[1:]}.", risk),
                                              ("Fix available.", cve.get("patch_available")),
                                              ("Version not confirmed.", cve.get("confirmed") is False)) if true]
             rows.append([link(f"https://nvd.nist.gov/vuln/detail/{cve.get('id')}", cve.get("id")),
@@ -569,7 +637,7 @@ def _cves(hosts) -> list:
         rest = [str(cve.get("id")) for cve in ordered[MAX_CVES:]]
         story += titled(f"CVEs of {service}", [
             *table(["CVE", "CVSS", "Summary"], rows, [17, 9, 74]),
-            rest and Spacer(1, 4), rest and P(f"Also, with a lower score: {', '.join(rest)}", MUTE, 9000)], H3)
+            rest and Spacer(1, 4), rest and P(f"Also, less likely to be used in attacks: {', '.join(rest)}", MUTE, 9000)], H3)
     return story
 
 
@@ -723,7 +791,7 @@ def _addresses(host, _) -> list:
     for entry in entries:
         parts = urlsplit(entry["url"])
         sites.setdefault(f"{parts.scheme}://{parts.netloc}", []).append(entry)
-    names = {"start": "Start", "link": "Link", "sitemap": "Sitemap", "robots.txt": "robots.txt", "directory search": "Search",
+    names = {"start": "Start", "link": "Link", "script": "Script", "sitemap": "Sitemap", "robots.txt": "robots.txt", "directory search": "Search",
              "scope": "Scope", "account": "Account"}
     content = []
     for site, items in sites.items():
@@ -849,13 +917,18 @@ class _Document(BaseDocTemplate):
             self.pages[flowable.bookmark[0]] = self.page
 
 
-def write_pdf(report: dict, pdf_path: Path):
-    """Write the report. Screenshots are read next to pdf_path."""
+def write_pdf(report: dict, pdf_path: Path, saved: dict = None, changes: dict = None):
+    """
+    Write the report. Screenshots are read next to pdf_path.
+    saved, changes: decisions about the findings, and differences with the previous scan (see core/review.py).
+    """
     _glyphs()
     pdf_path = Path(pdf_path)
     hosts = {name: host for name, host in (report.get("subdomains") or {}).items() if isinstance(host, dict)}
-    every = [(name, f) for name, host in hosts.items() for f in fi.collect(host)]
-    every.sort(key=lambda item: fi.SEVERITIES.index(item[1]["severity"]))
+    found = [(f["host"], f) for f in review.reviewed(report, saved or {})]
+    every = [item for item in found if item[1]["state"] not in review.SET_ASIDE]
+    aside = [item for item in found if item[1]["state"] in review.SET_ASIDE]
+    lang = advice.language()
     counts = Counter(f["severity"] for _, f in every)
     target = str(report.get("input_target") or report.get("target") or "Unknown target")
     folder = pdf_path.resolve().parent  # results/<client>/<target>
@@ -873,8 +946,8 @@ def write_pdf(report: dict, pdf_path: Path):
         out = BytesIO()
         doc = _Document(out, cover, footer, title=f"Security audit report: {clean(target, 200)}", subject=clean(target, 200),
                         author=clean(identity[2] or "AutoRecon", 200), creator="AutoRecon")
-        story = [Spacer(1, 1), NextPageTemplate("page"), PageBreak(), *_summary(report, hosts, every, pages),
-                 *_scope(report.get("scope")), *_findings(hosts, every)]
+        story = [Spacer(1, 1), NextPageTemplate("page"), PageBreak(), *_summary(report, hosts, every, pages, changes, len(aside)),
+                 *_changes(changes, every), *_scope(report.get("scope")), *_findings(hosts, every, aside, lang)]
         for name, host in hosts.items():
             story += _host(name, host, pdf_path.parent)
         doc.build(story + _about(date, identity))

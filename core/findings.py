@@ -1,74 +1,10 @@
-"""One list of findings from everything a scan checks, with what each one means and how to fix it."""
+"""One list of findings from everything a scan checks. core/advice.py says how to fix each kind."""
+import hashlib
 from datetime import datetime
+from urllib.parse import urlsplit
 
 SEVERITIES = ("critical", "high", "medium", "low", "info")
 
-# Category: (what it means, how to fix it)
-ADVICE = {
-    "SQL injection": (
-        "A visitor can change the queries sent to the database, and so read or alter its content.",
-        "Use prepared statements for every query, and give the database account of the site only the rights it needs."),
-    "XSS": (
-        "Text from the address or a form comes back unchanged in the page. A crafted link could run code in the browser of a visitor.",
-        "Escape everything that comes from the visitor when it is written in a page, and add a Content-Security-Policy."),
-    "DOM XSS": (
-        "A script of the page runs text taken from the address. A crafted link can run code in the browser of a visitor.",
-        "Do not pass the address to innerHTML, eval or document.write. Use textContent, and add a Content-Security-Policy."),
-    "Known vulnerability": (
-        "nuclei recognised a known weakness or exposure at this address.",
-        "Update the software concerned, or remove what should not be reachable. The references give the details."),
-    "Vulnerable software": (
-        "Published vulnerabilities match the software detected on this host.",
-        "Install the latest version of this software, then scan again."),
-    "Subdomain takeover": (
-        "This name points to an outside service. If the account there is gone, someone else can claim it and publish under this name.",
-        "Remove the DNS record, or claim the resource again at the provider."),
-    "Exposed service": (
-        "A service answers people it should not answer.",
-        "Require authentication, and only allow the addresses that need this service through the firewall."),
-    "Sensitive port": (
-        "An administration, file or database service can be reached from where the scan ran.",
-        "Close this port on the firewall, or only allow the addresses that need it, for example through a VPN."),
-    "Cloud storage": (
-        "Anyone can list or read this storage space.",
-        "Make the storage private, then check what it held and who read it."),
-    "Abandoned storage": (
-        "The site still points to a storage space that no longer exists. Someone else can create it and serve their own files.",
-        "Create the storage space again under your account, or remove every reference to it."),
-    "Token": (
-        "A session token (JWT) has weak protection.",
-        "Sign tokens with a long random secret or a key pair, give them a short life, and keep private data out of them."),
-    "Secret in a script": (
-        "A script sent to every visitor contains what looks like a key or a password.",
-        "Check whether it is a real secret. If so, revoke it, create another one, and keep it on the server."),
-    "DNS": (
-        "The DNS server gives away more than it should.",
-        "Only allow zone transfers to your own secondary servers."),
-    "Email spoofing": (
-        "Other people can send emails that seem to come from this domain.",
-        "Publish SPF, DKIM and DMARC records, then move the DMARC policy to quarantine or reject."),
-    "CORS": (
-        "Other websites can read the answers of this site through the browser of a visitor.",
-        "Answer with an explicit list of trusted origins, and never reflect the origin received."),
-    "HTTP method": (
-        "The server accepts requests that are rarely needed and can change files or expose headers.",
-        "Turn off PUT, DELETE, TRACE and similar methods where the application does not use them."),
-    "Open redirect": (
-        "A link to this site can send visitors to any other site, which helps phishing.",
-        "Only redirect to a list of known addresses, or to paths of the same site."),
-    "Certificate": (
-        "Browsers show a warning, and visitors cannot tell this server from an impostor.",
-        "Install a valid certificate for this name, with its full chain, and renew it automatically."),
-    "Security header": (
-        "The browser is not told to turn on protections against common attacks.",
-        "Add the missing headers in the configuration of the web server."),
-    "Cookie": (
-        "This cookie lacks protections against theft or misuse.",
-        "Set HttpOnly, Secure and SameSite on every session cookie."),
-    "No encryption": (
-        "The site answers over plain HTTP. What visitors send can be read or changed on the way.",
-        "Redirect every address to HTTPS, then add Strict-Transport-Security."),
-}
 SENSITIVE_PORTS = {
     21: "FTP", 23: "Telnet", 445: "Windows file sharing", 1433: "SQL Server", 3306: "MySQL", 3389: "Remote Desktop",
     5432: "PostgreSQL", 5900: "VNC", 6379: "Redis", 27017: "MongoDB",
@@ -90,6 +26,32 @@ def severity_from_cvss(score: float | None) -> str:
     if not score:
         return "info"
     return "critical" if score >= 9 else "high" if score >= 7 else "medium" if score >= 4 else "low"
+
+
+# From this probability, a CVE counts as one that is already used in attacks
+LIKELY = 0.5
+
+
+def epss(cve: dict) -> float | None:
+    """Probability that this CVE is used in attacks within 30 days. Absent from reports made before the engine 1.5."""
+    value = cve.get("epss")
+    return float(value) if isinstance(value, (int, float)) else None
+
+
+def danger(cve: dict) -> tuple:
+    """Sorts CVEs, the most dangerous first: used in real attacks, then likely to be, then severe on paper."""
+    # Whole percents: under one percent, the severity says more than the probability
+    return not cve.get("exploited_in_wild"), -round(epss(cve) or 0, 2), -(cvss(cve) or 0)
+
+
+def attack_risk(cve: dict) -> str:
+    """The same in words, empty when nothing is known."""
+    if cve.get("exploited_in_wild"):
+        return "used in real attacks"
+    chance = epss(cve)
+    if chance is None:
+        return ""
+    return f"{f'{chance:.0%}' if chance >= 0.01 else 'under 1%'} risk of attack within 30 days"
 
 
 def _severity(name, default) -> str:
@@ -116,26 +78,54 @@ def tls_problem(tls: dict) -> str | None:
     return None
 
 
+def place(url) -> str:
+    """An address without its parameters, whose values change from one scan to the next."""
+    text = str(url or "")
+    try:
+        parts = urlsplit(text)
+        port = parts.port
+    except ValueError:
+        return text
+    if not parts.hostname:
+        return text.split("?")[0]
+    standard = port in (None, {"http": 80, "https": 443}.get(parts.scheme))
+    return f"{parts.scheme}://{parts.hostname}{'' if standard else f':{port}'}{parts.path or '/'}"
+
+
 def collect(host: dict) -> list[dict]:
     """
-    Findings of a host, most severe first: severity, category, title, where, evidence, links, confirmed.
-    `where` is empty when the finding is about the host itself.
+    Findings of a host, most severe first: severity, category, title, where, evidence, links, confirmed, fix, key.
+    `where` is empty when the finding is about the host itself. `fix` is what the check itself advises, if anything.
+    `key` names the same problem in every scan: it leaves out what changes, such as versions of rules or numbers.
     """
-    found = []
+    found = {}
 
-    def add(severity, category, title, where="", evidence="", links=(), confirmed=True):
-        found.append({"severity": severity, "category": category, "title": str(title), "where": str(where or ""),
-                      "evidence": str(evidence or ""), "links": [str(link) for link in links], "confirmed": confirmed})
+    def add(severity, category, title, where="", evidence="", links=(), confirmed=True, key=(), fix="", **more):
+        name = " | ".join([category, *(str(part or "") for part in key)])
+        finding = {"severity": severity, "category": category, "title": str(title), "where": str(where or ""),
+                   "evidence": str(evidence or ""), "links": [str(link) for link in links], "confirmed": confirmed,
+                   "fix": " ".join(str(fix or "").split()), "key": name, **more}
+        known = found.get(name)
+        if not known:
+            found[name] = finding
+            return
+        # The same problem seen in several ways, such as two techniques on one parameter: shown once
+        worst, other = sorted((known, finding), key=lambda f: SEVERITIES.index(f["severity"]))
+        texts = dict.fromkeys(filter(None, [worst["evidence"], other["evidence"]]))
+        found[name] = {**worst, "evidence": worst["evidence"] if other["evidence"] in worst["evidence"] else "\n".join(texts),
+                       "links": list(dict.fromkeys(worst["links"] + other["links"])),
+                       "confirmed": worst["confirmed"] or other["confirmed"]}
 
     for f in _list(host.get("sqli_findings")):
         details = [f.get("technique"), f.get("evidence"), f.get("db_type") and f"Database: {f['db_type']}"]
         add("critical", "SQL injection", f"SQL injection in “{f.get('parameter') or 'unknown'}” ({f.get('method') or 'GET'})",
-            f.get("url"), ". ".join(filter(None, details)))
+            f.get("url"), ". ".join(filter(None, details)), key=(f.get("method") or "GET", f.get("parameter"), place(f.get("url"))))
     for f in _list(host.get("xss_findings")):
         add("high", "XSS", f"Reflected text in “{f.get('parameter') or 'unknown'}” ({f.get('method') or 'GET'})", f.get("url"),
-            f.get("payload"), confirmed=False)
+            f.get("payload"), confirmed=False, key=(f.get("method") or "GET", f.get("parameter"), place(f.get("url"))))
     for f in _list(host.get("dom_xss")):
-        add("high", "DOM XSS", f"Code run by the page ({f.get('context') or 'unknown source'})", f.get("url"), f.get("payload"))
+        add("high", "DOM XSS", f"Code run by the page ({f.get('context') or 'unknown source'})", f.get("url"), f.get("payload"),
+            key=(f.get("context"), place(f.get("url"))))
 
     # One answer per header or version: joined for each address
     templates = {}
@@ -151,97 +141,132 @@ def collect(host: dict) -> list[dict]:
         text = " ".join(str(info.get("description") or "").split())
         references = info.get("reference") or []
         add(_severity(info.get("severity"), "info"), "Known vulnerability", name, f.get("matched-at") or f.get("url"),
-            " — ".join(filter(None, [text, extracted])), [references] if isinstance(references, str) else references[:3])
+            " — ".join(filter(None, [text, extracted])), [references] if isinstance(references, str) else references[:3],
+            key=(f.get("template-id") or info.get("name"), place(f.get("matched-at") or f.get("url"))), fix=info.get("remediation"))
 
     services = {}
     for cve in _list(host.get("cves")):
         services.setdefault((cve.get("service") or "", cve.get("confirmed") is not False), []).append(cve)
     for (service, confirmed), cves in services.items():
         worst = max(cves, key=lambda cve: cvss(cve) or 0)
+        first = min(cves, key=danger)
         exploited = sum(bool(cve.get("exploited_in_wild")) for cve in cves)
+        urgent = confirmed and (exploited > 0 or (epss(first) or 0) >= LIKELY)
         name = service or "the detected software"
         plural = "vulnerability" if len(cves) == 1 else "vulnerabilities"
         severity = severity_from_cvss(cvss(worst))
         if not confirmed and severity in ("critical", "high"):
             severity = "medium"  # the version is unknown, so it may not be affected
+        if urgent and severity in ("medium", "low", "info"):
+            severity = "high"  # attackers do not read the score
+        risk = attack_risk(first)
         add(severity, "Vulnerable software", f"{len(cves)} known {plural} in {name}", "",
-            f"Worst: {worst.get('id')}, CVSS {cvss(worst) or 'unknown'}."
-            + (f" {exploited} used in real attacks." if exploited else "")
-            + ("" if confirmed else " The version is unknown, so this host may not be affected."), confirmed=confirmed)
+            f"First to fix: {first.get('id')}, CVSS {cvss(first) or 'unknown'}{f', {risk}' if risk else ''}."
+            + (f" Highest score: {worst.get('id')}, CVSS {cvss(worst)}." if (cvss(worst) or 0) > (cvss(first) or 0) else "")
+            + (f" {exploited} used in real attacks." if exploited > 1 else "")
+            + ("" if confirmed else " The version is unknown, so this host may not be affected."), confirmed=confirmed,
+            key=(name, "" if confirmed else "version unknown"), service=name, urgent=urgent)
 
     takeover = _dict(host.get("takeover"))
     if takeover.get("vulnerable"):
         sure = takeover["vulnerable"] is True
         add("high" if sure else "low", "Subdomain takeover", f"Name that points to {takeover.get('service') or 'an outside service'}",
-            takeover.get("cname"), takeover.get("evidence"), confirmed=sure)
+            takeover.get("cname"), takeover.get("evidence"), confirmed=sure, key=(takeover.get("cname"),))
 
     checks = _dict(host.get("service_checks"))
     for name, check in checks.items():
         check = _dict(check)
         if check.get("warning"):
             severity = {"redis": "critical", "mongodb": "critical", "ssh": "medium"}.get(name, "high")
-            add(severity, "Exposed service", check["warning"], name.upper(), check.get("banner"))
+            add(severity, "Exposed service", check["warning"], name.upper(), check.get("banner"), key=(name,))
 
     for port in _list(_dict(host.get("nmap_structured")).get("open_ports")):
         if port.get("port") in SENSITIVE_PORTS:
             add("medium", "Sensitive port", f"{SENSITIVE_PORTS[port['port']]} is reachable",
-                f"{port['port']}/{port.get('proto') or 'tcp'}", port.get("version_raw") or port.get("product"))
+                f"{port['port']}/{port.get('proto') or 'tcp'}", port.get("version_raw") or port.get("product"),
+                key=(f"{port['port']}/{port.get('proto') or 'tcp'}",))
 
     for f in _list(host.get("cloud_buckets")):
         # Before the engine 1.2, names were guessed without any proof that they belong to the target
         used = f.get("source") == "page_reference"
         own = f.get("own", used)
-        place = f"Used by {f['found_in']}" if f.get("found_in") else ""
+        user, name = f"Used by {f['found_in']}" if f.get("found_in") else "", (place(f.get("url")),)
         if f.get("missing"):
-            add("high", "Abandoned storage", f"Storage “{f.get('bucket_name') or '?'}” no longer exists", f.get("url"), place, confirmed=False)
+            add("high", "Abandoned storage", f"Storage “{f.get('bucket_name') or '?'}” no longer exists", f.get("url"), user, confirmed=False, key=name)
         elif f.get("public") and (own or used):
             add("high" if own else "medium", "Cloud storage", f"Public storage “{f.get('bucket_name') or '?'}”", f.get("url"),
-                place + ("" if own else ". Its name does not tell who owns it."), confirmed=own)
+                user + ("" if own else ". Its name does not tell who owns it."), confirmed=own, key=name)
 
     for f in _list(host.get("jwt_findings")):
         if f.get("issues"):
-            add(_severity(f.get("severity"), "info"), "Token", "Weak session token", f.get("source"), ". ".join(map(str, f["issues"])))
+            add(_severity(f.get("severity"), "info"), "Token", "Weak session token", f.get("source"), ". ".join(map(str, f["issues"])),
+                key=(place(f.get("source")),))
     for f in _list(host.get("js_secrets")):
         internal = f.get("type") == "Internal Endpoint"
         add("info" if internal else "high", "Secret in a script", f.get("type") or "Possible secret", f.get("source"),
-            hide(f.get("match")) if not internal else f.get("match"), confirmed=False)
+            hide(f.get("match")) if not internal else f.get("match"), confirmed=False,
+            # Files change names at each build. The secret itself must not be readable here
+            key=(f.get("type"), hashlib.sha256(str(f.get("match")).encode()).hexdigest()[:16]))
 
     dns = _dict(host.get("dns_audit"))
     if _dict(dns.get("zone_transfer")).get("vulnerable"):
         servers = [r.get("nameserver") for r in _list(dns["zone_transfer"].get("axfr_results")) if r.get("vulnerable")]
-        add("high", "DNS", "The whole DNS zone can be downloaded", ", ".join(map(str, servers)))
+        add("high", "DNS", "The whole DNS zone can be downloaded", ", ".join(map(str, servers)), key=("zone transfer",))
     for name, check in _dict(dns.get("email_security")).items():
         if _dict(check).get("warning"):
-            add("low", "Email spoofing", check["warning"], "", check.get("record"))
+            add("low", "Email spoofing", check["warning"], "", check.get("record"), key=(name,))
 
     tls = _dict(host.get("tls"))
     if tls_problem(tls):
-        add("medium", "Certificate", tls_problem(tls), "", f"Valid until {tls['not_after']}" if tls.get("not_after") else "")
+        add("medium", "Certificate", tls_problem(tls), "", f"Valid until {tls['not_after']}" if tls.get("not_after") else "",
+            key=("expired" if tls.get("cert_expired") else "not trusted",))
     for f in _list(host.get("cors_findings")):
         add(_severity(f.get("severity"), "medium"), "CORS", "Other sites can read the answers"
             + (" with the session of the visitor" if f.get("credentials_allowed") else ""), f.get("url"),
-            f"Sent origin: {f.get('origin_sent')}. Answer: {f.get('acao')}" if f.get("acao") else "")
+            f"Sent origin: {f.get('origin_sent')}. Answer: {f.get('acao')}" if f.get("acao") else "",
+            key=(place(f.get("url")),))
     for f in _list(host.get("http_methods")):
         add("medium", "HTTP method", f"{f.get('method') or 'Unusual method'} is accepted", f.get("url"), f.get("warning"),
-            confirmed=f.get("detection") == "active probe")
+            confirmed=f.get("detection") == "active probe", key=(f.get("method"), place(f.get("url"))))
     for f in _list(host.get("open_redirects")):
         add("medium", "Open redirect", f"Redirect controlled by “{f.get('parameter') or 'unknown'}”", f.get("url"),
-            f.get("redirect_location"))
+            f.get("redirect_location"), key=(f.get("parameter"), place(f.get("url"))))
+
+    for f in _list(host.get("open_folders")):
+        files = [str(name) for name in f.get("files") or []]
+        add("medium", "Open folder", "Anyone can list the files of a folder", f.get("url"), ", ".join(files), key=(place(f.get("url")),))
 
     missing = [h.get("header") for h in _list(_dict(host.get("security_headers")).get("missing"))]
     if missing:
-        add("low", "Security header", f"{len(missing)} missing security header{'s' * (len(missing) > 1)}", "", ", ".join(map(str, missing)))
+        add("low", "Security header", f"{len(missing)} missing security header{'s' * (len(missing) > 1)}", "", ", ".join(map(str, missing)),
+            key=("missing",))
     for f in _list(host.get("cookies")):
         if f.get("missing_flags"):
             add("medium" if _severity(f.get("severity"), "low") == "high" else "low", "Cookie",
-                f"Cookie “{f.get('name') or '?'}” without {', '.join(f['missing_flags'])}")
+                f"Cookie “{f.get('name') or '?'}” without {', '.join(f['missing_flags'])}",
+                key=(f.get("name"),))
     plain = [p.get("final_url") for p in _list(host.get("http"))
              if str(p.get("final_url")).startswith("http://") and p.get("status") == 200]
     for url in plain:
-        add("low", "No encryption", "Site served without encryption", url)
+        add("low", "No encryption", "Site served without encryption", url, key=(place(url),))
 
-    unique = {(f["category"], f["title"], f["where"], f["evidence"]): f for f in found}
-    return sorted(unique.values(), key=lambda f: SEVERITIES.index(f["severity"]))
+    return sorted(found.values(), key=lambda f: (SEVERITIES.index(f["severity"]), not f.get("urgent")))
+
+
+def every(report: dict) -> list[dict]:
+    """Findings of a whole report, most severe first. Their key also names the host."""
+    hosts = _dict(_dict(report).get("subdomains"))
+    found = [{**f, "host": name, "key": f"{name} | {f['key']}"}
+             for name, host in hosts.items() if isinstance(host, dict) for f in collect(host)]
+    return sorted(found, key=lambda f: (SEVERITIES.index(f["severity"]), not f.get("urgent")))
+
+
+def cves_of(host: dict, finding: dict) -> list:
+    """The CVEs behind a "Vulnerable software" finding, the most dangerous first."""
+    cves = {cve.get("id"): cve for cve in _list(host.get("cves"))
+            if (cve.get("service") or "the detected software") == finding["service"]
+            and (cve.get("confirmed") is not False) == finding["confirmed"]}
+    return sorted(cves.values(), key=danger)
 
 
 def hide(secret) -> str:

@@ -1,0 +1,28 @@
+{
+  "name": "OWASP Juice Shop",
+  "about": "https://github.com/juice-shop/juice-shop",
+  "version": "20.5.0",
+  "image": "bkimminich/juice-shop:v20.5.0",
+  "port": 3000,
+  "problems": [
+    {"name": "SQL injection in the product search (`/rest/products/search?q=`)", "categories": ["SQL injection"], "text": "products/search",
+     "missed": "Not found on every run: 1 of the last 3 found it. The cause is not known yet"},
+    {"name": "SQL injection in the login form (`/rest/user/login`)", "categories": ["SQL injection", "Known vulnerability"], "text": "user/login",
+     "missed": "The page sends JSON with a script: there is no HTML form to test"},
+    {"name": "Script run by the product search (`/#/search?q=`)", "categories": ["DOM XSS", "XSS"], "text": "#/(search)?\\?q="},
+    {"name": "Redirect to any site (`/redirect?to=`)", "categories": ["Open redirect"]},
+    {"name": "Every site can read the answers (CORS)", "categories": ["CORS"],
+     "missed": "The site allows everyone, but without the session of the visitor"},
+    {"name": "Folder of internal documents open to all (`/ftp`)", "categories": ["Open folder", "Known vulnerability"], "text": "/ftp"},
+    {"name": "Folder of keys open to all (`/encryptionkeys`)", "categories": ["Open folder", "Known vulnerability"], "text": "/encryptionkeys",
+     "missed": "No page links to it, and its name is not in the list of names to try"},
+    {"name": "Folder of logs open to all (`/support/logs`)", "categories": ["Open folder", "Known vulnerability"], "text": "/support/logs",
+     "missed": "No page links to it, and its name is not in the list of names to try"},
+    {"name": "Internal figures open to all (`/metrics`)", "categories": ["Open folder", "Known vulnerability"], "text": "/metrics",
+     "missed": "Not found on every run: Nuclei finds it when it has the time to reach that check"},
+    {"name": "Missing security headers", "categories": ["Security header"]},
+    {"name": "Site served without encryption", "categories": ["No encryption"]}
+  ],
+  "mistakes": [],
+  "outside": "Problems that need to understand what the site is for, such as reading the basket of someone else, guessing the answer to a security question or buying a negative quantity. A person has to look for them."
+}

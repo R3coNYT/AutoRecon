@@ -3,6 +3,7 @@ import json
 import logging
 import re
 import shutil
+import time
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
 
@@ -13,6 +14,10 @@ log = logging.getLogger("recon-audit")
 
 # gobuster 3.8 writes "admin (Status: 301) [Size: 12] [--> /admin/]", older versions "/admin (Status: 301) …"
 _LINE = re.compile(r"^(?:\x1b\[2K)?\s*(\S+)\s+\(Status:\s*(\d+)\)(?:\s*\[Size:\s*(\d+)\])?(?:\s*\[-->\s*(\S+)\])?")
+
+
+_USUAL = re.compile(r"non existing urls.*?\(Length: (\d+)\)", re.S)
+MAX_HITS = 500
 
 
 def _wordlist_path() -> str | None:
@@ -46,13 +51,22 @@ def run_dir_bruteforce(url: str, output_dir: Path = None, timeout: int = 120, pr
         log.info("Neither gobuster nor ffuf found — skipping dir bruteforce")
         return []
 
+    started = time.monotonic()
     try:
         result = run_tool(cmd, timeout)
+        # A site made of scripts gives its home page for every unknown address: look for the answers of another length
+        usual = gobuster and _USUAL.search(result.stderr + result.stdout)
+        if usual:
+            result = run_tool([*cmd, "--exclude-length", usual[1]], max(10, timeout - (time.monotonic() - started)))
     except OSError as e:
         problem(f"{name} could not start: {e}")
         return []
 
     findings = list({entry["url"]: entry for entry in parse(result.stdout, base)}.values())
+    if usual and len(findings) > MAX_HITS:
+        log.warning("%s: unknown addresses of %s look like real ones", name, base)
+        problem("This site gives almost the same answer for addresses that do not exist")
+        return []
     if output_dir:
         output_dir.mkdir(parents=True, exist_ok=True)
         safe = re.sub(r"[^\w.-]+", "_", base)[:60]

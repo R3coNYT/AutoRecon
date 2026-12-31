@@ -1,4 +1,7 @@
-"""Sign in to a site with an account of the scope, and send its session with the requests of a check."""
+"""
+Sign in to a site with an account of the scope, and send its session with the requests of a check. When the site asks for
+a code or signs in elsewhere (two-factor, SSO), the scope can give the cookies or the token of a session already open.
+"""
 import re
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -14,6 +17,10 @@ _USER = re.compile(r"user|login|mail|ident|name|compte|account", re.I)
 _RISKY = re.compile(
     r"log[-_]?(?:out|off)|sign[-_]?(?:out|off)|d[eé]conn|delet|supprim|remov|destroy|cancel|annul|reset|disabl|desactiv|"
     r"revoke|purge|clear|send|envoy|unsubscribe|desinscri|approve|valider|pay(?:er|ment)?\b|restart|reboot|shutdown", re.I)
+
+# "X-API-Key: abc". Without a name of header, a token goes in "Authorization: Bearer"
+HEADER = re.compile(r"([A-Za-z][A-Za-z0-9-]*):\s*(\S.*)")
+MAX_REDIRECTS = 5
 
 _acting: ContextVar = ContextVar("account", default=None)
 
@@ -43,6 +50,18 @@ def _origin(url: str) -> tuple:
     return parts.scheme, (parts.hostname or "").lower(), parts.port or {"http": 80, "https": 443}.get(parts.scheme)
 
 
+def cookies_of(text: str) -> list[tuple[str, str]]:
+    """The cookies of "a=1; b=2", as a browser copies them."""
+    pairs = [part.strip().partition("=") for part in text.split(";")]
+    return [(name.strip(), value.strip()) for name, equal, value in pairs if name.strip() and equal]
+
+
+def header_of(token: str) -> tuple[str, str]:
+    """The header that carries a token."""
+    found = HEADER.fullmatch(token)
+    return (found[1], found[2]) if found else ("Authorization", f"Bearer {token}")
+
+
 def _login_form(html: str):
     """(form, name of the user field, name of the password field) of a page, or None."""
     for form in BeautifulSoup(html, "html.parser").find_all("form"):
@@ -61,10 +80,13 @@ def _login_form(html: str):
 class Account:
     def __init__(self, credential: dict):
         self.url, self.login, self._password = credential["url"], credential["login"], credential["password"]
+        self.kind = credential.get("kind") or "password"
         self.state, self.reason = "unused", None
+        self.doubt = None  # why nothing proves that the session works
         self.start = None  # page reached once signed in
         self.jar = RequestsCookieJar()
         self._basic = False
+        self._header = None  # (name, value) that signs each request, besides the cookies
         self._origin = _origin(self.url)
 
     @property
@@ -74,11 +96,42 @@ class Account:
     def sign_in(self, timeout: int) -> bool:
         """One attempt only: an account can be locked by several."""
         try:
-            self.reason = self._sign_in(timeout)
+            self.reason = self._sign_in(timeout) if self.kind == "password" else self._open_session(timeout)
         except requests.RequestException as e:
             self.reason = str(e) or type(e).__name__
         self.state = "failed" if self.reason else "ok"
         return not self.reason
+
+    def _open_session(self, timeout) -> str | None:
+        """Use the session given by the scope. Returns why it does not work."""
+        refused = f"The {self.kind} was refused. It may have expired: copy a new one"
+        if self.kind == "cookie":
+            host = self.host if "." in self.host else f"{self.host}.local"  # the way http.cookiejar names localhost
+            for name, value in cookies_of(self._password):
+                self.jar.set(name, value, domain=host, path="/", secure=self._origin[0] == "https")
+        else:
+            self._header = header_of(self._password)
+        url = self.url
+        for _ in range(MAX_REDIRECTS + 1):
+            # Redirects are followed here: the session must not go with them to another site
+            page = requests.get(url, timeout=timeout, headers={**UA, **self._headers(url)}, allow_redirects=False)
+            self.remember(page)
+            if not page.is_redirect:
+                break
+            url = urljoin(url, page.headers["Location"])
+            if not self.covers(url):
+                return f"{refused}. The site sent to {urlsplit(url).netloc}"
+        else:
+            return "The site redirects without end"
+        if page.status_code in (401, 403) or _login_form(page.text):
+            return refused
+        if page.status_code >= 400:
+            return f"The site answered with status {page.status_code}"
+        self.start = url
+        public = requests.get(self.url, timeout=timeout, headers=UA, allow_redirects=False)
+        if (public.status_code, public.content) == (page.status_code, page.content):
+            self.doubt = f"The page is the same without the {self.kind}, so nothing shows that it works"
+        return None
 
     def _sign_in(self, timeout) -> str | None:
         """Returns why it failed."""
@@ -90,6 +143,7 @@ class Account:
                 if page.status_code == 401:
                     return "The login or the password was refused"
                 self._basic, self._origin, self.start = True, _origin(page.url), page.url
+                self._header = "Authorization", requests.auth._basic_auth_str(self.login, self._password)
                 return None
             found = _login_form(page.text)
             if not found:
@@ -127,15 +181,15 @@ class Account:
     def covers(self, url: str) -> bool:
         return _origin(url) == self._origin
 
+    def _headers(self, url: str) -> dict:
+        headers = dict([self._header]) if self._header else {}
+        cookies = get_cookie_header(self.jar, requests.Request("GET", url).prepare())
+        return {**headers, "Cookie": cookies} if cookies else headers
+
     def sign(self, request):
         """Add the session to a request that is ready to go."""
-        if self._basic:
-            request.headers["Authorization"] = requests.auth._basic_auth_str(self.login, self._password)
-            return
         request.headers.pop("Cookie", None)
-        cookies = get_cookie_header(self.jar, request)
-        if cookies:
-            request.headers["Cookie"] = cookies
+        request.headers.update(self._headers(request.url))
 
     def remember(self, answer):
         """Sites can renew the session at any time."""
@@ -156,12 +210,18 @@ class Account:
         path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
     def sqlmap_args(self, cookie_path) -> list[str]:
-        """How sqlmap carries this session: HTTP Basic credentials, or a cookie file."""
+        """How sqlmap carries this session: HTTP Basic credentials, a header, or a cookie file."""
         if self._basic:
             return ["--auth-type", "Basic", "--auth-cred", f"{self.login}:{self._password}"]
+        if self._header:
+            return ["--headers", ": ".join(self._header)]
         self.write_cookies(cookie_path)
         return ["--load-cookies", str(cookie_path)]
 
     def browser_auth(self) -> dict | None:
-        """HTTP Basic credentials for Playwright, or None when the session is in cookies."""
+        """HTTP Basic credentials for Playwright, or None."""
         return {"username": self.login, "password": self._password} if self._basic else None
+
+    def browser_headers(self, url: str) -> dict:
+        """The token for a request of Playwright, only on the site of the account."""
+        return dict([self._header]) if self._header and not self._basic and self.covers(url) else {}

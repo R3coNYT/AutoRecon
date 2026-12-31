@@ -1,0 +1,458 @@
+{
+ "acme/acme.example": {
+  "findings": [
+   {
+    "severity": "critical",
+    "category": "Vulnerable software",
+    "title": "2 known vulnerabilities in Apache httpd 2.4.49",
+    "where": "",
+    "evidence": "First to fix: CVE-2021-42013, CVSS 9.8, used in real attacks. 2 used in real attacks.",
+    "links": [],
+    "confirmed": true,
+    "fix": "",
+    "key": "acme.example | Vulnerable software | Apache httpd 2.4.49 | ",
+    "service": "Apache httpd 2.4.49",
+    "urgent": true,
+    "host": "acme.example",
+    "state": "",
+    "note": "",
+    "reopened": "",
+    "cves": [
+     {
+      "id": "CVE-2021-42013",
+      "score": 9.8,
+      "severity": "critical",
+      "summary": "Path traversal in Apache HTTP Server 2.4.49 and 2.4.50.",
+      "exploited": true,
+      "epss": 0.94,
+      "fix": true,
+      "confirmed": true
+     },
+     {
+      "id": "CVE-2021-41773",
+      "score": 7.5,
+      "severity": "high",
+      "summary": "Path traversal and file disclosure in Apache HTTP Server 2.4.49.",
+      "exploited": true,
+      "epss": 0.94,
+      "fix": true,
+      "confirmed": true
+     }
+    ]
+   },
+   {
+    "severity": "critical",
+    "category": "SQL injection",
+    "title": "SQL injection in “id” (GET)",
+    "where": "https://acme.example/products",
+    "evidence": "",
+    "links": [],
+    "confirmed": true,
+    "fix": "",
+    "key": "acme.example | SQL injection | GET | id | https://acme.example/products",
+    "host": "acme.example",
+    "state": "confirmed",
+    "note": "Reproduced by hand on the products page.",
+    "reopened": ""
+   },
+   {
+    "severity": "medium",
+    "category": "Vulnerable software",
+    "title": "1 known vulnerability in OpenSSH",
+    "where": "",
+    "evidence": "First to fix: CVE-2020-15778, CVSS 7.8, 11% risk of attack within 30 days. The version is unknown, so this host may not be affected.",
+    "links": [],
+    "confirmed": false,
+    "fix": "",
+    "key": "acme.example | Vulnerable software | OpenSSH | version unknown",
+    "service": "OpenSSH",
+    "urgent": false,
+    "host": "acme.example",
+    "state": "",
+    "note": "",
+    "reopened": "",
+    "cves": [
+     {
+      "id": "CVE-2020-15778",
+      "score": 7.8,
+      "severity": "high",
+      "summary": "Command injection in scp in OpenSSH through 8.3p1.",
+      "exploited": false,
+      "epss": 0.11,
+      "fix": false,
+      "confirmed": false
+     }
+    ]
+   },
+   {
+    "severity": "medium",
+    "category": "Sensitive port",
+    "title": "MySQL is reachable",
+    "where": "3306/tcp",
+    "evidence": "MySQL",
+    "links": [],
+    "confirmed": true,
+    "fix": "",
+    "key": "acme.example | Sensitive port | 3306/tcp",
+    "host": "acme.example",
+    "state": "accepted",
+    "note": "Only the office can reach it. To look at again in March.",
+    "reopened": ""
+   },
+   {
+    "severity": "medium",
+    "category": "CORS",
+    "title": "Other sites can read the answers",
+    "where": "https://acme.example/api/",
+    "evidence": "",
+    "links": [],
+    "confirmed": true,
+    "fix": "",
+    "key": "acme.example | CORS | https://acme.example/api/",
+    "host": "acme.example",
+    "state": "",
+    "note": "",
+    "reopened": ""
+   },
+   {
+    "severity": "low",
+    "category": "Known vulnerability",
+    "title": "Directory listing enabled",
+    "where": "https://acme.example/uploads/",
+    "evidence": "",
+    "links": [],
+    "confirmed": true,
+    "fix": "",
+    "key": "acme.example | Known vulnerability | sample-1 | https://acme.example/uploads/",
+    "host": "acme.example",
+    "state": "",
+    "note": "",
+    "reopened": ""
+   },
+   {
+    "severity": "low",
+    "category": "Email spoofing",
+    "title": "No DMARC record: other people can send emails in the name of this domain",
+    "where": "",
+    "evidence": "",
+    "links": [],
+    "confirmed": true,
+    "fix": "",
+    "key": "acme.example | Email spoofing | dmarc",
+    "host": "acme.example",
+    "state": "",
+    "note": "",
+    "reopened": ""
+   },
+   {
+    "severity": "low",
+    "category": "Security header",
+    "title": "2 missing security headers",
+    "where": "",
+    "evidence": "Content-Security-Policy, Strict-Transport-Security",
+    "links": [],
+    "confirmed": true,
+    "fix": "",
+    "key": "acme.example | Security header | missing",
+    "host": "acme.example",
+    "state": "",
+    "note": "",
+    "reopened": ""
+   },
+   {
+    "severity": "low",
+    "category": "Cookie",
+    "title": "Cookie “session_id” without Secure, SameSite",
+    "where": "",
+    "evidence": "",
+    "links": [],
+    "confirmed": true,
+    "fix": "",
+    "key": "acme.example | Cookie | session_id",
+    "host": "acme.example",
+    "state": "",
+    "note": "",
+    "reopened": ""
+   },
+   {
+    "severity": "info",
+    "category": "Known vulnerability",
+    "title": "WordPress version disclosure",
+    "where": "https://acme.example/readme.html",
+    "evidence": "",
+    "links": [],
+    "confirmed": true,
+    "fix": "",
+    "key": "acme.example | Known vulnerability | sample-0 | https://acme.example/readme.html",
+    "host": "acme.example",
+    "state": "",
+    "note": "",
+    "reopened": ""
+   }
+  ],
+  "error": null,
+  "problem": null,
+  "advice": {
+   "CORS": {
+    "meaning": "Other websites can read the answers of this site through the browser of a visitor.",
+    "steps": [
+     "Answer with an explicit list of trusted origins, and never send back the origin received.",
+     "Only allow credentials for the origins that need the session.",
+     "If no other site uses this address, remove the CORS headers."
+    ],
+    "check": "Send the header “Origin: https://other.example”: the answer must not contain Access-Control-Allow-Origin.",
+    "example": null
+   },
+   "Cookie": {
+    "meaning": "This cookie lacks protections against theft or misuse.",
+    "steps": [
+     "Set HttpOnly, Secure and SameSite on every session cookie. Most frameworks have an option for it.",
+     "Leave HttpOnly out only for a cookie that a script of the page must read."
+    ],
+    "check": "Sign in again and look at the cookie in the developer tools of the browser.",
+    "example": {
+     "for": "HTTP",
+     "code": "Set-Cookie: session=...; Path=/; HttpOnly; Secure; SameSite=Lax"
+    }
+   },
+   "Email spoofing": {
+    "meaning": "Other people can send emails that seem to come from this domain.",
+    "steps": [
+     "Publish an SPF record that lists the servers allowed to send, and sign emails with DKIM.",
+     "Publish a DMARC record with p=none and read its reports for a few weeks.",
+     "Once your real emails pass, move DMARC to quarantine, then to reject."
+    ],
+    "check": "Send an email to an outside mailbox and read its headers: SPF, DKIM and DMARC must say “pass”.",
+    "example": {
+     "for": "DNS",
+     "code": "example.com.         TXT  \"v=spf1 mx -all\"\n_dmarc.example.com.  TXT  \"v=DMARC1; p=none; rua=mailto:dmarc@example.com\""
+    }
+   },
+   "Exposed service": {
+    "meaning": "A service answers people it should not answer.",
+    "steps": [
+     "Require authentication, and turn off anonymous access.",
+     "Make the service listen on the local network only, unless the Internet needs it.",
+     "Only allow the addresses that need it through the firewall."
+    ],
+    "check": "Connect from another network without a password: the service must refuse or not answer.",
+    "example": null
+   },
+   "Known vulnerability": {
+    "meaning": "Nuclei recognised a known weakness or exposure at this address.",
+    "steps": [
+     "Read the references of the finding: they name the software and the versions concerned.",
+     "Update the software, or remove what should not be reachable.",
+     "If no update exists, limit the access to this address to the people who need it."
+    ],
+    "check": "Open the address again, or scan again with Nuclei.",
+    "example": null
+   },
+   "Open redirect": {
+    "meaning": "A link to this site can send visitors to any other site, which helps phishing.",
+    "steps": [
+     "Only redirect to paths of the same site, or to a list of known addresses.",
+     "Better, put a short name in the address and let the server find the destination."
+    ],
+    "check": "Put https://other.example in the parameter: the site must not lead there.",
+    "example": null
+   },
+   "SQL injection": {
+    "meaning": "A visitor can change the queries sent to the database, and so read or alter its content.",
+    "steps": [
+     "Use prepared statements for every query. Never join text from the visitor into a query.",
+     "Give the database account of the site only the rights it needs.",
+     "Look in the logs for past use of this address, and change the passwords that the database holds if in doubt."
+    ],
+    "check": "Send a single quote in the parameter: the page must answer as usual, without a database error. Then scan again.",
+    "example": {
+     "for": "PHP",
+     "code": "$query = $db->prepare(\"SELECT * FROM products WHERE id = ?\");\n$query->execute([$_GET[\"id\"]]);"
+    }
+   },
+   "Security header": {
+    "meaning": "The browser is not told to turn on protections against common attacks.",
+    "steps": [
+     "Add the missing headers in the configuration of the web server.",
+     "Start Content-Security-Policy in report-only mode: a rule that is too strict can break the site.",
+     "Add Strict-Transport-Security only once the whole site works over HTTPS."
+    ],
+    "check": "Read the headers of a page (curl -I): each one must be there, also on error pages.",
+    "example": {
+     "for": "nginx",
+     "code": "add_header X-Content-Type-Options \"nosniff\" always;\nadd_header X-Frame-Options \"SAMEORIGIN\" always;\nadd_header Referrer-Policy \"strict-origin-when-cross-origin\" always;\nadd_header Content-Security-Policy-Report-Only \"default-src 'self'\" always;"
+    }
+   },
+   "Sensitive port": {
+    "meaning": "An administration, file or database service can be reached from where the scan ran.",
+    "steps": [
+     "Close this port on the firewall, or only allow the addresses that need it.",
+     "For remote administration, go through a VPN.",
+     "A database used by one application only should listen on 127.0.0.1."
+    ],
+    "check": "Scan the port again from outside: it must be closed or filtered.",
+    "example": {
+     "for": "ufw",
+     "code": "ufw delete allow 3306/tcp\nufw allow from 192.0.2.10 to any port 3306 proto tcp"
+    }
+   },
+   "Vulnerable software": {
+    "meaning": "Published vulnerabilities match the software detected on this host.",
+    "steps": [
+     "Find the exact version installed. Some systems fix a vulnerability without changing the version shown.",
+     "Install the latest version. Start with the vulnerabilities used in real attacks.",
+     "Turn on automatic security updates, and remove software that is no longer used."
+    ],
+    "check": "Ask the package manager of the host for the installed version, then scan again.",
+    "example": null
+   }
+  },
+  "labels": {
+   "lang": "en",
+   "fix": "How to fix it",
+   "example": "Example",
+   "check": "Check the fix"
+  },
+  "scans": [
+   {
+    "id": "previous-0.zip",
+    "date": "2026-11-02T09:12:33",
+    "ai": false,
+    "partial": false,
+    "hosts": 3,
+    "error": null
+   },
+   {
+    "id": "previous-1.zip",
+    "date": "2026-10-14T15:30:00",
+    "ai": false,
+    "partial": false,
+    "hosts": 2,
+    "error": null
+   }
+  ],
+  "comparable": [
+   "previous-0.zip",
+   "previous-1.zip"
+  ],
+  "changes": {
+   "date": "2026-11-02T09:12:33",
+   "known": 6,
+   "gone": [
+    {
+     "severity": "high",
+     "category": "Exposed service",
+     "title": "FTP anonymous login allowed",
+     "where": "FTP",
+     "evidence": "",
+     "links": [],
+     "confirmed": true,
+     "fix": "",
+     "key": "acme.example | Exposed service | ftp",
+     "host": "acme.example",
+     "state": "",
+     "note": "",
+     "reopened": ""
+    },
+    {
+     "severity": "medium",
+     "category": "Sensitive port",
+     "title": "FTP is reachable",
+     "where": "21/tcp",
+     "evidence": "vsftpd",
+     "links": [],
+     "confirmed": true,
+     "fix": "",
+     "key": "acme.example | Sensitive port | 21/tcp",
+     "host": "acme.example",
+     "state": "",
+     "note": "",
+     "reopened": ""
+    },
+    {
+     "severity": "medium",
+     "category": "Open redirect",
+     "title": "Redirect controlled by “next”",
+     "where": "https://acme.example/contact?next=x",
+     "evidence": "https://other.example/",
+     "links": [],
+     "confirmed": true,
+     "fix": "",
+     "key": "acme.example | Open redirect | next | https://acme.example/contact",
+     "host": "acme.example",
+     "state": "",
+     "note": "",
+     "reopened": ""
+    }
+   ],
+   "unchecked": [
+    {
+     "severity": "medium",
+     "category": "Known vulnerability",
+     "title": "Exposed admin panel",
+     "where": "https://acme.example/admin",
+     "evidence": "",
+     "links": [],
+     "confirmed": true,
+     "fix": "",
+     "key": "acme.example | Known vulnerability | panel | https://acme.example/admin",
+     "host": "acme.example",
+     "state": "",
+     "note": "",
+     "reopened": "",
+     "reason": "Nuclei did not finish: Stopped after 15 min: the last checks did not run"
+    }
+   ],
+   "new": {
+    "acme.example | SQL injection | GET | id | https://acme.example/products": null,
+    "acme.example | CORS | https://acme.example/api/": "This page was not visited"
+   },
+   "against": "previous-0.zip"
+  }
+ },
+ "acme/203.0.113.0_24": {
+  "findings": [],
+  "error": null,
+  "problem": null,
+  "advice": {},
+  "labels": {
+   "lang": "en",
+   "fix": "How to fix it",
+   "example": "Example",
+   "check": "Check the fix"
+  },
+  "scans": [],
+  "comparable": [],
+  "changes": null
+ },
+ "globex/globex.example": {
+  "findings": [],
+  "error": null,
+  "problem": null,
+  "advice": {},
+  "labels": {
+   "lang": "en",
+   "fix": "How to fix it",
+   "example": "Example",
+   "check": "Check the fix"
+  },
+  "scans": [],
+  "comparable": [],
+  "changes": null
+ },
+ "internal-lab/192.168.56.20": {
+  "findings": [],
+  "error": null,
+  "problem": null,
+  "advice": {},
+  "labels": {
+   "lang": "en",
+   "fix": "How to fix it",
+   "example": "Example",
+   "check": "Check the fix"
+  },
+  "scans": [],
+  "comparable": [],
+  "changes": null
+ }
+}

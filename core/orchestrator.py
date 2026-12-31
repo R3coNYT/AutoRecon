@@ -3,6 +3,7 @@ import os
 import time
 import tempfile
 import threading
+from contextlib import ExitStack
 from datetime import datetime
 from concurrent.futures import ThreadPoolExecutor
 from core import events
@@ -15,7 +16,8 @@ from core.cms_detect import detect_cms
 from core.waf_detect import detect_waf
 from core.tls_audit import tls_audit
 from core.cve_nvd import lookup_nvd
-from core.report_pdf import write_pdf
+from core.epss import add_scores
+from core.review import save_pdf
 from core.utils import is_ip, reverse_dns_lookup
 from core.ip_enrich import resolve_domain_to_ips, reverse_dns, resolve_hostname, rdap_ip_lookup, geo_ip_api
 from core.nmap_parse import parse_nmap_text
@@ -28,6 +30,7 @@ from core.masscan_scan import run_masscan
 from core.httpx_probe import run_httpx
 from core.nuclei_scan import limits_of, run_nuclei
 from core.scope import Scope
+from core.site_watch import SiteWatch
 from core.xss_scan import scan_xss
 from core.sqli_scan import scan_sqli
 from core.security_headers import analyze_security_headers
@@ -42,6 +45,8 @@ from core.open_redirect import scan_open_redirects
 from core.js_secrets import load_scripts, scan_js_secrets
 from core.login import Account, risky, signed_in
 from core.dir_bruteforce import run_dir_bruteforce
+from core.open_folders import find_open_folders
+from core.script_links import explore
 from core.screenshot import run_screenshots
 from core.shodan_lookup import run_shodan_lookup
 from core.cloud_buckets import run_cloud_bucket_detection
@@ -73,11 +78,14 @@ def risk_badge(level, score):
     else:
         return f"[ {level} ] ({score})"
 
+# Each one is a run of sqlmap
+MAX_SCRIPT_TARGETS = 15
+
 def _analyze_subdomain(sub: str, timeout: int, crawl_depth: int, max_pages: int, do_crawl: bool, use_nvd: bool, base_dir: Path, full_scan=False, do_xss=True, do_sqli=True, do_dir_bruteforce=True, do_dns_audit=True, do_service_checks=True, do_takeover=True, do_screenshot=True, do_shodan=True, do_cloud_buckets=True, do_param_discovery=True, do_theharvester=True, do_jwt=True, do_dom_xss=True, shodan_api_key=None, nmap_semaphore=None, nmap_timeout=None, nmap_timeout_full=None, nmap_mode="auto", nmap_custom_args=None, scope=None, guessed_storage=None, software=None):
     scope = scope or Scope()
     gentle = scope.forbids("load")
     log.info("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
-    with step_timer(f"Full analysis for {sub}"):
+    with step_timer(f"Full analysis for {sub}"), ExitStack() as watches:
         res = {"subdomain": sub, "checks": []}
         checks.set(res["checks"])
 
@@ -257,6 +265,9 @@ def _analyze_subdomain(sub: str, timeout: int, crawl_depth: int, max_pages: int,
             else:
                 log.info("%d HTTP services endpoints detected on %s", len(httpx_results), sub)
 
+        site = next((r["url"] for r in httpx_results if r.get("url")), None)
+        site_watch = watches.enter_context(SiteWatch(site, timeout, res["checks"]))
+
         # Nuclei vulnerability scan
         log.info("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
         with step_timer(f"Nuclei vulnerability scan on ({sub})", host=sub, step="Nuclei") as nuclei_step:
@@ -291,6 +302,8 @@ def _analyze_subdomain(sub: str, timeout: int, crawl_depth: int, max_pages: int,
             else:
                 log.info("No HTTP targets to scan with Nuclei on %s", sub)
                 res["nuclei"] = []
+
+        site_watch.settle()
 
         # 2) HTTP probe (headers/html snippet) — all web ports detected by httpx
         log.info("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
@@ -378,6 +391,8 @@ def _analyze_subdomain(sub: str, timeout: int, crawl_depth: int, max_pages: int,
         pages = []
         accounts = []  # (account, pages it gave access to)
         res["web_files"], res["not_visited"] = [], []
+        scripts = {}
+        inputs = {None: {"targets": [], "routes": []}}  # what the scripts add to test, by account
         if do_crawl:
             listed = [normalize(url) for url in scope.pages(sub)]
             crawl_targets = [
@@ -409,6 +424,30 @@ def _analyze_subdomain(sub: str, timeout: int, crawl_depth: int, max_pages: int,
                     res["web_files"].extend(site["files"])
                     res["not_visited"].extend(site["not_visited"])
 
+            def ask_scripts(reached, starts, account=None) -> int:
+                """Read the scripts of these pages, then ask for the addresses that only they know. How many more answered."""
+                scripts.update(load_scripts(reached, timeout))
+                known = {entry["url"] for entry in [*pages, *res["web_files"], *reached]}
+                asked = {target["url"] for target in inputs[None]["targets"]}
+                mine, before = inputs.setdefault(account, {"targets": [], "routes": []}), len(known)
+                label = {"login": account.login} if account else {}
+                for start in starts:
+                    own = {url: text for url, text in scripts.items() if urlparse(url).netloc == urlparse(start).netloc}
+                    if not own:
+                        continue
+                    found = explore(start, own, timeout, known=known, skip=scope.excludes_url)
+                    reached.extend({**page, **label} for page in found["pages"])
+                    res["web_files"].extend({**file, **label} for file in found["files"])
+                    known.update(entry["url"] for entry in found["pages"] + found["files"])
+                    mine["targets"] += [target for target in found["targets"] if target["url"] not in asked]
+                    mine["routes"] += found["routes"]
+                return len(known) - before
+
+            if pages:
+                with step_timer(f"Addresses in scripts ({sub})", host=sub, step="Addresses in scripts"):
+                    more = ask_scripts(pages, {urlparse(page["url"]).netloc: page["url"] for page in reversed(pages)}.values())
+                    log.info("Scripts of %s: %d more addresses", sub, more)
+
             for credential in scope.data["credentials"]:
                 account = Account(credential)
                 if account.host != sub:
@@ -428,14 +467,22 @@ def _analyze_subdomain(sub: str, timeout: int, crawl_depth: int, max_pages: int,
                     accounts.append((account, private))
                     res["web_files"].extend(site["files"])
                     res["not_visited"].extend(site["not_visited"])
+                    with signed_in(account):
+                        more = ask_scripts(private, [account.start], account)
+                    # The page can be the same for all, and still show other data: an address that only answers to the account proves it
+                    if account.doubt and more:
+                        account.doubt = None
+                    if account.doubt:
+                        account_step.partial(f"{account.login}: {account.doubt}")
                     log.info("Signed in as %s on %s: %d more pages", account.login, sub, len(private))
+
         res["pages"] = pages + [page for _, private in accounts for page in private]
 
         def with_accounts(check):
             """Run check(pages, account) on the public pages, then on those of each account with its session."""
             found = []
             for account, reached in [(None, pages), *accounts]:
-                if reached:
+                if reached or any(inputs[account].values()):
                     with signed_in(account):
                         found += check(reached, account)
             return found
@@ -443,6 +490,8 @@ def _analyze_subdomain(sub: str, timeout: int, crawl_depth: int, max_pages: int,
         log.info("Crawl finished on %s - %d pages found",
             sub,
             len(res["pages"]))
+
+        site_watch.settle()
 
         # 7) Passive login form detection (only if we crawled)
         if pages:
@@ -476,7 +525,7 @@ def _analyze_subdomain(sub: str, timeout: int, crawl_depth: int, max_pages: int,
         res["sqli_findings"] = []
         if do_sqli and res["pages"]:
             log.info("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
-            with step_timer(f"SQLi scan ({sub})", host=sub, step="SQLi scan"), tempfile.TemporaryDirectory() as tmp:
+            with step_timer(f"SQLi scan ({sub})", host=sub, step="SQLi scan") as sqli_step, tempfile.TemporaryDirectory() as tmp:
                 arguments = ["--ignore-redirects"] if scope.exclusions else []
                 if scope.database():
                     arguments += ["--dbms", scope.database()]
@@ -487,11 +536,13 @@ def _analyze_subdomain(sub: str, timeout: int, crawl_depth: int, max_pages: int,
                         # The session (cookies or a Basic password) and sqlmap's own files stay out of the results
                         out = Path(tmp)
                         session = account.sqlmap_args(Path(tmp) / "cookies.txt")
-                    return scan_sqli(reached, output_dir=out, timeout=timeout, extra_args=[*arguments, *session],
-                                     forms=not account and not scope.forbids("forms"),
-                                     gentle=bool(account) or gentle or scope.forbids("fuzz"))
+                    common = {"output_dir": out, "timeout": timeout, "extra_args": [*arguments, *session],
+                              "gentle": bool(account) or gentle or scope.forbids("fuzz"), "problem": sqli_step.partial}
+                    return scan_sqli(reached, forms=not account and not scope.forbids("forms"), **common) + \
+                        scan_sqli(inputs[account]["targets"][:MAX_SCRIPT_TARGETS], forms=False, **common)
                 sqli = with_accounts(inject)
             res["sqli_findings"] = sqli
+            site_watch.settle()
             if sqli:
                 log.info("SQLi findings on %s → %d injection(s) confirmed", sub, len(sqli))
             else:
@@ -521,15 +572,10 @@ def _analyze_subdomain(sub: str, timeout: int, crawl_depth: int, max_pages: int,
         res["open_redirects"] = []
         if res["pages"]:
             with step_timer(f"Open redirect ({sub})", host=sub, step="Open redirect"):
-                res["open_redirects"] = with_accounts(lambda reached, _: scan_open_redirects(reached, timeout=timeout))
+                res["open_redirects"] = with_accounts(lambda reached, account: scan_open_redirects(
+                    reached + inputs[account]["targets"], timeout=timeout))
             if res["open_redirects"]:
                 log.info("Open redirects on %s → %d", sub, len(res["open_redirects"]))
-
-        # Scripts of the pages, read once for the next checks
-        scripts = {}
-        for account, reached in [(None, pages), *accounts]:
-            with signed_in(account):
-                scripts.update(load_scripts(reached, timeout))
 
         # 7g-1) JWT token analysis
         res["jwt_findings"] = []
@@ -547,8 +593,12 @@ def _analyze_subdomain(sub: str, timeout: int, crawl_depth: int, max_pages: int,
             with step_timer(f"DOM XSS ({sub})", host=sub, step="DOM XSS"):
                 res["dom_xss"] = with_accounts(lambda reached, account: scan_dom_xss(
                     reached, timeout=timeout, blocked=scope.blocked_names(), cookies=account and account.browser_cookies(),
-                    auth=account and account.browser_auth(),
+                    auth=account and account.browser_auth(), headers=account and account.browser_headers,
+                    routes=inputs[account]["routes"],
                     allowed=(lambda url: not scope.excludes_url(url)) if scope.exclusions else None))
+            site_watch.settle()
+            # A screen open to all is also there with an account
+            res["dom_xss"] = list({finding["url"]: finding for finding in reversed(res["dom_xss"])}.values())[::-1]
             if res["dom_xss"]:
                 log.info("DOM XSS findings on %s → %d", sub, len(res["dom_xss"]))
 
@@ -621,12 +671,26 @@ def _analyze_subdomain(sub: str, timeout: int, crawl_depth: int, max_pages: int,
             if res["screenshots"]:
                 log.info("Screenshots captured for %s → %d", sub, len(res["screenshots"]))
 
+        site_watch.settle()
+
+        # 7i) Folders whose content is listed to anyone
+        res["open_folders"] = []
+        if res["pages"] or res["dir_bruteforce"]:
+            with step_timer(f"Open folders ({sub})", host=sub, step="Open folders"):
+                hits = [hit["url"] for hit in res["dir_bruteforce"] if hit.get("status") in (200, 301, 302)] + \
+                    [url for url in seed_urls if "." not in url.rsplit("/", 1)[-1]]
+                res["open_folders"] = find_open_folders(res["pages"], hits, timeout, skip=scope.excludes_url)
+            if res["open_folders"]:
+                log.info("Open folders on %s → %d", sub, len(res["open_folders"]))
+
+        site_watch.settle()
+
         # 8) CVE lookup (NVD) from detected services
         res["cves"] = []
 
         if use_nvd:
             log.info("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
-            with step_timer(f"CVE lookup {sub}", host=sub, step="CVE lookup"):
+            with step_timer(f"CVE lookup {sub}", host=sub, step="CVE lookup") as cve_step:
                 services = {}
 
                 # 1️⃣ Services detected via Nmap
@@ -698,7 +762,7 @@ def _analyze_subdomain(sub: str, timeout: int, crawl_depth: int, max_pages: int,
                     log.info("Searching CVEs for: %s", query)
 
                     with yaspin(Spinners.line, text="Querying NVD API...") as spinner:
-                        cve_results = lookup_nvd(query)
+                        cve_results = lookup_nvd(query, problem=cve_step.partial)
                         spinner.ok("✔")
 
                     filtered = []
@@ -721,6 +785,8 @@ def _analyze_subdomain(sub: str, timeout: int, crawl_depth: int, max_pages: int,
                     for cve in filtered:
                         cve["service"] = query
                     res["cves"].extend(filtered)
+
+                add_scores(res["cves"], cve_step.partial)
 
         # === RISK SCORE ===
         res["risk"] = compute_risk_score(res)
@@ -772,6 +838,7 @@ def _host_report(data: dict) -> dict:
         "cors_findings": data.get("cors_findings", []),
         "dns_audit": data.get("dns_audit", {}),
         "service_checks": data.get("service_checks", {}),
+        "open_folders": data.get("open_folders", []),
         "takeover": data.get("takeover", {}),
         "robots_sitemap": data.get("robots_sitemap", {}),
         "http_methods": data.get("http_methods", []),
@@ -823,8 +890,13 @@ def _hosts_of_scope(scope: Scope, target: str, hosts: list, base_dir: Path) -> l
     ranges = [network for network in ranges if network != target]
     if ranges:
         found += discover_hosts(ranges, exclude=scope.excluded_networks())
+    return _allowed_hosts(scope, target, found + names)
+
+
+def _allowed_hosts(scope: Scope, target: str, hosts: list) -> list:
+    """Without the hosts out of scope, nor those already scanned under another name."""
     kept, reached = [], set()
-    for host in dict.fromkeys(found + names):
+    for host in dict.fromkeys(hosts):
         addresses = [host] if is_ip(host) else resolve_domain_to_ips(host)
         reason = scope.why_excluded(host, addresses)
         if reason:
@@ -857,7 +929,8 @@ def _run_audit(target: str, threads: int, crawl_depth: int, max_pages: int, time
               shodan_api_key=None, nmap_timeout=None, nmap_concurrency=2, nmap_timeout_full=None,
               nmap_mode="auto", nmap_custom_args=None,
               enable_ai=False, ai_provider=None, ai_api_key=None, ai_model=None,
-              ai_report_language="english", scope: Scope = None):
+              ai_report_language="english", scope: Scope = None, before: dict = None, options: dict = None):
+    """before: the report of an interrupted scan to finish. options: what to write in the report to finish this one."""
 
     if output_dir:
         base_dir = Path(output_dir)
@@ -952,7 +1025,12 @@ def _run_audit(target: str, threads: int, crawl_depth: int, max_pages: int, time
 
     domain = None
 
-    if "/" in target:
+    done = before["subdomains"] if before else {}  # hosts already analysed
+    if before:
+        subs = [host for host in before["resume"]["hosts"] if host not in done]
+        log.info("Finishing an interrupted scan: %d of %d hosts are already analysed", len(done), len(done) + len(subs))
+
+    elif "/" in target:
         try:
             network = ipaddress.ip_network(target, strict=False)
 
@@ -1023,7 +1101,11 @@ def _run_audit(target: str, threads: int, crawl_depth: int, max_pages: int, time
             log.info("Subdomains are not searched: the scope lists the targets.")
             subs = [target]
 
-    if scope.defined:
+    if before:
+        # The scope can have changed since
+        allowed = _allowed_hosts(scope, target, subs) if scope.defined else subs
+        subs = [host for host in before["resume"]["hosts"] if host in done or host in allowed]
+    elif scope.defined:
         subs, subsip = _hosts_of_scope(scope, target, subs or subsip, base_dir), []
         if not subs:
             reason = "Every host is out of scope: " + ", ".join(scope.skipped)
@@ -1044,10 +1126,20 @@ def _run_audit(target: str, threads: int, crawl_depth: int, max_pages: int, time
         "is_ip": is_ip(target),
         "reverse_dns": resolve_hostname(target) if is_ip(target) else None,
         "generated_at": datetime.now().isoformat(timespec="seconds"),
+        # Which ports were looked at, to compare two scans
+        "nmap": {"mode": nmap_mode, "args": nmap_custom_args if nmap_mode == "custom" else None},
         "subdomains": {}
     }
+    def scope_report() -> dict:
+        now, old = scope.report(), (before or {}).get("scope") or {}
+        known = {(c.get("url"), c.get("login")): c for c in old.get("credentials") or []}
+        # An account may only concern a host that was already analysed
+        now["credentials"] = [known.get((c["url"], c["login"]), c) if c["state"] == "unused" else c for c in now["credentials"]]
+        now["skipped"] = list({s["host"]: s for s in [*(old.get("skipped") or []), *now["skipped"]]}.values())
+        return now
+
     if scope.defined:
-        report["scope"] = scope.report()
+        report["scope"] = scope_report()
 
     # Multi-thread analysis
     start_time = datetime.now()
@@ -1062,7 +1154,12 @@ def _run_audit(target: str, threads: int, crawl_depth: int, max_pages: int, time
     targets = subs or subsip
     min_xml_size = 200 if subs else 50
 
-    analyzed = {}
+    analyzed = dict(done)
+    remaining = [host for host in targets if host not in done]
+    for host in done:
+        events.emit("host_done", host=host, ports=len((done[host].get("nmap_structured") or {}).get("open_ports") or []),
+                    cves=len(done[host].get("cves") or []), risk=done[host].get("risk"))
+        total_cve_found += len(done[host].get("cves") or [])
     analyzed_lock = threading.Lock()
 
     def save_partial_report(sub, data):
@@ -1074,7 +1171,8 @@ def _run_audit(target: str, threads: int, crawl_depth: int, max_pages: int, time
                 analyzed[sub] = _host_report(data)
                 hosts = {t: analyzed[t] for t in targets if t in analyzed}
                 _write_json(base_dir / "report.json", {**report, "partial": True, "subdomains": hosts,
-                                                       **({"scope": scope.report()} if scope.defined else {})})
+                                                       "resume": {"hosts": targets, "options": options or {}},
+                                                       **({"scope": scope_report()} if scope.defined else {})})
         except Exception as e:
             log.warning("Could not save the partial report: %s", e)
 
@@ -1119,13 +1217,13 @@ def _run_audit(target: str, threads: int, crawl_depth: int, max_pages: int, time
             return data
 
         futures = []
-        for s in targets:
+        for s in remaining:
             futures.append(ex.submit(analyze, s))
             if scan_rate_delay > 0:
                 time.sleep(scan_rate_delay)
 
         for sub, fut in zip(
-            targets,
+            remaining,
             tqdm(
                 futures,
                 total=len(futures),
@@ -1183,8 +1281,9 @@ def _run_audit(target: str, threads: int, crawl_depth: int, max_pages: int, time
                 log.error("Error analyzing %s: %s", sub, e)
 
 
+    report["subdomains"] = {host: {**done, **report["subdomains"]}[host] for host in targets if host in done or host in report["subdomains"]}
     if scope.defined:
-        report["scope"] = scope.report()
+        report["scope"] = scope_report()
     json_path = base_dir / "report.json"
     log.info("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
     log.info("Writing JSON report → %s", json_path)
@@ -1199,7 +1298,7 @@ def _run_audit(target: str, threads: int, crawl_depth: int, max_pages: int, time
     log.info("Generating PDF report → %s", pdf_path)
     if generate_pdf:
         with step_timer("PDF generation"):
-            write_pdf(report, pdf_path)
+            save_pdf(base_dir, report)
         size = file_size_mb(pdf_path)
         log.info("PDF generated (%.2f MB)", size)
 

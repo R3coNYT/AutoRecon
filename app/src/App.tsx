@@ -4,7 +4,7 @@ import { ScanToast } from "./components/ScanOutcome";
 import { Sidebar, type Screen } from "./components/Sidebar";
 import { message, useBackend } from "./lib/backend";
 import { isActive } from "./lib/scanState";
-import type { EngineStatus, Listing, ScanRequest, Settings, Tool } from "./lib/types";
+import type { EngineStatus, FindingCounts, Listing, ScanRequest, Settings, Tool } from "./lib/types";
 import { useEngineSetup } from "./lib/useEngineSetup";
 import { jobActive, useJob } from "./lib/useJob";
 import { useScan } from "./lib/useScan";
@@ -44,6 +44,7 @@ export function App() {
   const [engine, setEngine] = useState<EngineStatus | null>(null);
   const [listing, setListing] = useState<Listing | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
+  const [counts, setCounts] = useState<FindingCounts | null>(null);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [settingsFailure, setSettingsFailure] = useState<string | null>(null);
   const [tools, setTools] = useState<Tool[] | null>(null);
@@ -58,6 +59,12 @@ export function App() {
     if (active !== wasActive.current) setUnseen(!active && screen !== "scan");
     wasActive.current = active;
   }, [active, screen]);
+
+  const recount = useCallback(() => {
+    backend.countFindings().then(setCounts, () => setCounts(null));
+  }, [backend]);
+  /** A decision changed the counts of the results. */
+  const decided = useRef(false);
 
   const refresh = useCallback(async () => {
     try {
@@ -75,10 +82,12 @@ export function App() {
       setEngine(status);
       setListing(results);
       setFailure(null);
+      // Slower: the list does not wait for it
+      if (status.canScan) recount();
     } catch (error) {
       setFailure(message(error));
     }
-  }, [backend]);
+  }, [backend, recount]);
 
   // Also when a scan starts or ends, which changes the results
   useEffect(() => void refresh(), [refresh, active]);
@@ -117,6 +126,8 @@ export function App() {
   }, [theme]);
 
   const go = (next: Screen) => {
+    if (decided.current) recount();
+    decided.current = false;
     setOpenId(null);
     setScreen(next);
     if (next === "scan") setUnseen(false);
@@ -129,6 +140,11 @@ export function App() {
   const openScanReport = () => {
     setUnseen(false);
     openReport(reportId(scan.outputDir));
+  };
+  const resume = async (client: string, target: string) => {
+    // The engine takes everything else from the report
+    await backend.startScan({ client, target, nmapMode: "auto", nmapArgs: "", options: {}, resume: true });
+    go("scan");
   };
   const scanAgain = (request: Partial<ScanRequest>) => {
     setDraft(request);
@@ -208,6 +224,7 @@ export function App() {
             onStop={() => void backend.stopScan()}
             onReport={openScanReport}
             onAgain={() => scanAgain(scan.request ?? {})}
+            onResume={() => resume(scan.request?.client ?? "", scan.request?.target ?? "")}
           />
         )}
         {screen === "results" &&
@@ -216,10 +233,12 @@ export function App() {
               key={openId}
               id={openId}
               onBack={() => go("results")}
+              onDecided={() => (decided.current = true)}
               onAgain={(report) => scanAgain({ client: report.client ?? undefined, target: report.target })}
+              onResume={(report) => resume(report.client ?? "", report.target)}
             />
           ) : (
-            <Results reports={listing.reports} failure={failure} onOpen={openReport} onNew={() => go("new")} />
+            <Results reports={listing.reports} failure={failure} counts={counts} onOpen={openReport} onNew={() => go("new")} />
           ))}
         {screen === "plugins" &&
           (engine.canScan ? (

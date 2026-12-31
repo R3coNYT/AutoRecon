@@ -9,15 +9,21 @@ export interface ScanRequest {
   nmapMode: NmapMode;
   nmapArgs: string;
   options: Record<string, boolean>;
+  /** Finish the interrupted scan of this target. The engine takes the options from its report */
+  resume?: boolean;
 }
 
 /** Kinds of tests that a scan can leave out. Same names as RULES in core/scope.py. */
 export type Rule = "dos" | "load" | "fuzz" | "forms";
 
+/** A password to sign in with, or a session that is already open: its cookies, or its token */
+export type AccountKind = "password" | "cookie" | "token";
+
 export interface Credential {
-  /** Page where the account signs in */
+  /** Page where the account signs in, or that its session opens */
   url: string;
   login: string;
+  kind: AccountKind;
   /** Never comes back from the engine. Absent: the saved one stays */
   password?: string | null;
 }
@@ -44,7 +50,7 @@ export interface SavedScope {
 /** The scope inside a report, with what came of it */
 export interface ReportScope {
   targets?: string[];
-  credentials?: { url: string; login: string; state: "ok" | "failed" | "unused"; reason?: string | null }[];
+  credentials?: { url: string; login: string; kind?: AccountKind; state: "ok" | "failed" | "unused"; reason?: string | null }[];
   technologies?: string[];
   outOfScope?: string[];
   rules?: string[];
@@ -185,6 +191,8 @@ export interface Report {
   /** ISO date, or milliseconds when only the folder date is known */
   generatedAt: string | number | null;
   partial?: boolean;
+  /** Hosts that an interrupted scan still has to analyse. Null when it cannot be finished */
+  remaining?: number | null;
   /** Driven by an AI: its report is a file, there are no hosts */
   ai?: boolean;
   /** Why report.json could not be read */
@@ -194,6 +202,84 @@ export interface Report {
   scope?: ReportScope | null;
   files: { name: string; size: number }[];
 }
+
+/** What someone thinks of a finding. Empty: still to review */
+export type Decision = "" | "confirmed" | "false_positive" | "accepted";
+
+export interface Finding {
+  /** Names the same problem in every scan of the target */
+  key: string;
+  host: string;
+  severity: Severity;
+  category: string;
+  title: string;
+  where: string;
+  evidence: string;
+  links: string[];
+  /** False when someone has to check it, such as a CVE for software whose version is unknown */
+  confirmed: boolean;
+  /** What the check itself advises */
+  fix: string;
+  state: Decision;
+  note: string;
+  /** It was set aside, then became more serious */
+  reopened: Decision;
+  cves?: {
+    id: string;
+    score: number | null;
+    severity: Severity;
+    summary: string;
+    exploited: boolean;
+    /** Probability from 0 to 1 that it is used in attacks within 30 days. Null when unknown */
+    epss: number | null;
+    fix: boolean;
+  }[];
+}
+
+export interface Advice {
+  meaning: string;
+  steps: string[];
+  check: string;
+  example: { for: string; code: string } | null;
+}
+
+/** One of the previous scans of a target, kept as an archive */
+export interface PreviousScan {
+  id: string;
+  date: string;
+  ai: boolean;
+  partial: boolean;
+  hosts: number;
+  error: string | null;
+}
+
+export interface Changes {
+  /** The scan it is compared with */
+  against: string;
+  date: string;
+  known: number;
+  /** Key of a finding: why the other scan could not see it, or null */
+  new: Record<string, string | null>;
+  gone: Finding[];
+  /** This scan cannot tell whether they are fixed */
+  unchecked: (Finding & { reason: string })[];
+}
+
+/** What the engine says about the findings of a scan (see examine in core/review.py) */
+export interface Examination {
+  findings: Finding[];
+  /** The decisions could not be read */
+  problem: string | null;
+  /** By category, in the language of the reports */
+  advice: Record<string, Advice>;
+  labels: { lang: string; fix: string; example: string; check: string };
+  scans: PreviousScan[];
+  /** Those that this scan can be compared with */
+  comparable: string[];
+  changes: Changes | null;
+}
+
+export type FindingCounts = Record<string, Partial<Record<Severity, number>>>;
 
 export interface Listing {
   clients: string[];

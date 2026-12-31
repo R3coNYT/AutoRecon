@@ -10,7 +10,7 @@ log = logging.getLogger("recon-audit")
 
 REDIRECT_PARAMS = {
     "url", "redirect", "redirect_url", "redirecturi", "redirect_uri",
-    "return", "return_url", "returnurl", "next", "goto", "location",
+    "to", "return", "return_url", "returnurl", "next", "goto", "location",
     "dest", "destination", "target", "link", "href", "forward",
     "continue", "rurl", "returl", "checkout_url",
 }
@@ -24,16 +24,23 @@ def _test_redirect(url: str, param: str, timeout: int) -> dict | None:
     if param not in qs:
         return None
 
-    qs[param] = [PROBE_DOMAIN]
-    test_url = urlunparse(parsed._replace(query=urlencode(qs, doseq=True)))
+    # Some sites only look for one of their own links somewhere in the address
+    allowed = next((value for value in qs[param] if value.startswith(("http://", "https://"))), None)
+    for probe in [PROBE_DOMAIN] + ([f"{PROBE_DOMAIN}/?to={allowed}"] if allowed else []):
+        finding = _probe(url, urlunparse(parsed._replace(query=urlencode({**qs, param: [probe]}, doseq=True))), param, timeout)
+        if finding:
+            return finding
+    return None
 
+
+def _probe(url: str, test_url: str, param: str, timeout: int) -> dict | None:
     try:
         r = requests.get(
             test_url, timeout=timeout, allow_redirects=False,
             headers={"User-Agent": "ReconAudit/1.0"},
         )
         location = r.headers.get("Location", "")
-        if r.status_code in (301, 302, 303, 307, 308) and PROBE_DOMAIN in location:
+        if r.status_code in (301, 302, 303, 307, 308) and urlparse(location).netloc == urlparse(PROBE_DOMAIN).netloc:
             return {
                 "url": url,
                 "parameter": param,

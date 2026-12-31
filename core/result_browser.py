@@ -4,10 +4,14 @@ import questionary
 from pathlib import Path
 from rich.console import Console
 from core.banner import print_banner
+from core import history, review, review_menu
 from core.report_text import print_summary
 
 console = Console()
 SUMMARY = "📊 Summary of the report"
+REVIEW = "🔎 Review the findings (details, how to fix, decisions)"
+COMPARE = "🔀 Compare with a previous scan"
+PREVIOUS = "🕘 Previous scans"
 
 # =========================
 # PATHS CROSS OS
@@ -121,7 +125,9 @@ def navigate_directory(path):
             return
 
         report = path / "report.json"
-        choices = [SUMMARY] if report.exists() else []
+        choices = [SUMMARY, REVIEW] if report.exists() else []
+        if any((path / history.ARCHIVES).glob("*.zip")):
+            choices += [COMPARE, PREVIOUS] if report.exists() else [PREVIOUS]
 
         for item in items:
 
@@ -147,6 +153,11 @@ def navigate_directory(path):
             questionary.press_any_key_to_continue().ask()
             continue
 
+        menus = {REVIEW: review_menu.review_findings, COMPARE: review_menu.compare_scans, PREVIOUS: review_menu.previous_scans}
+        if selected in menus:
+            menus[selected](path)
+            continue
+
         selected_clean = selected.split(" ", 1)[1]
         selected_path = path / selected_clean
 
@@ -157,6 +168,11 @@ def navigate_directory(path):
         else:
 
             console.print(f"\n[bold red]Opening {selected_clean}...[/bold red]")
+            if selected_clean == "report.pdf" and report.exists():
+                try:
+                    review.refresh_pdf(path)
+                except ValueError as e:
+                    console.print(f"[yellow]{e}[/yellow]")
             open_file(selected_path)
 
 

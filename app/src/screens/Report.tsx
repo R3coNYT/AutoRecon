@@ -1,40 +1,20 @@
 import { Archive, Braces, ChevronLeft, FileText, Image, Search } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
-import { Header, Notice, RiskTag, SeverityTag, Tabs } from "../components/ui";
+import { FileViewer } from "../components/FileViewer";
+import { Header, Notice, RiskTag, Rows, Tabs } from "../components/ui";
 import { message, useBackend } from "../lib/backend";
-import { collectFindings } from "../lib/findings";
-import { date, fileSize, plural } from "../lib/format";
+import { toHandle } from "../lib/findings";
+import { dateTime, fileSize, plural } from "../lib/format";
 import { incompleteChecks, siteMap, type Address } from "../lib/sitemap";
-import type { HostReport, Report, ReportScope } from "../lib/types";
+import type { Decision, Examination, Finding, HostReport, Report, ReportScope } from "../lib/types";
+import { Findings } from "./Findings";
+import { History } from "./History";
 
-type Tab = "overview" | "vulnerabilities" | "web" | "scope" | "files";
+type Tab = "overview" | "vulnerabilities" | "web" | "scope" | "history" | "files";
 
 const CHECK_STATES = { partial: "Incomplete", skipped: "Did not run", failed: "Failed" };
 
 const Mono = ({ text }: { text: string }) => <span className="mono wrap">{text}</span>;
-
-function Rows(props: { head: string[]; rows: ReactNode[][] }) {
-  return (
-    <table className="data">
-      <thead>
-        <tr>
-          {props.head.map((title) => (
-            <th key={title}>{title}</th>
-          ))}
-        </tr>
-      </thead>
-      <tbody>
-        {props.rows.map((cells, index) => (
-          <tr key={index}>
-            {cells.map((cell, column) => (
-              <td key={column}>{cell}</td>
-            ))}
-          </tr>
-        ))}
-      </tbody>
-    </table>
-  );
-}
 
 function Overview({ host }: { host: HostReport }) {
   const ports = host.nmap_structured?.open_ports ?? [];
@@ -43,6 +23,7 @@ function Overview({ host }: { host: HostReport }) {
     ["Technologies", (host.cms ?? []).join(", ")],
     ["Firewall", (host.waf ?? []).join(", ")],
     ["TLS", host.tls?.protocol ?? ""],
+    ...(host.dns_audit?.wildcard?.warning ? [["Any subdomain", host.dns_audit.wildcard.warning] as [string, string]] : []),
     ["Certificate", host.tls?.not_after ? `Valid until ${host.tls.not_after}` : ""],
   ];
   const listed = new Set(ports.map((port) => port.port));
@@ -51,6 +32,9 @@ function Overview({ host }: { host: HostReport }) {
   const checks = incompleteChecks(host);
   const names = host.theharvester?.subdomains ?? [];
   const emails = host.theharvester?.emails ?? [];
+  // Those of the detected versions are findings
+  const known = new Set((host.cves ?? []).map((cve) => cve.id));
+  const shodan = [...new Set(Object.values(host.shodan ?? {}).flatMap((info) => info?.vulns ?? []))].filter((id) => !known.has(id));
   return (
     <div className="stack">
       <div className="overview">
@@ -126,7 +110,7 @@ function Overview({ host }: { host: HostReport }) {
           />
         </section>
       )}
-      {names.length + emails.length > 0 && (
+      {names.length + emails.length + shodan.length > 0 && (
         <section>
           <h2>Public information</h2>
           <dl className="facts">
@@ -138,41 +122,16 @@ function Overview({ host }: { host: HostReport }) {
               <dt>Names</dt>
               <dd className="wrap">{names.join(", ") || "None"}</dd>
             </div>
+            {shodan.length > 0 && (
+              <div>
+                <dt>Shodan</dt>
+                <dd className="wrap">CVEs that it lists, to confirm by hand: {shodan.join(", ")}</dd>
+              </div>
+            )}
           </dl>
         </section>
       )}
     </div>
-  );
-}
-
-function Vulnerabilities({ host }: { host: HostReport }) {
-  const findings = collectFindings(host);
-  if (findings.length === 0) return <p className="empty">No vulnerability was found on this host.</p>;
-  return (
-    <table className="data">
-      <thead>
-        <tr>
-          <th>Severity</th>
-          <th>Type</th>
-          <th>Finding</th>
-        </tr>
-      </thead>
-      <tbody>
-        {findings.map((finding, index) => (
-          <tr key={index}>
-            <td>
-              <SeverityTag severity={finding.severity} />
-            </td>
-            <td>{finding.source}</td>
-            <td>
-              <strong>{finding.title}</strong>
-              {!finding.confirmed && <span className="tag">To confirm by hand</span>}
-              {finding.detail && <p className="muted wrap">{finding.detail}</p>}
-            </td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
   );
 }
 
@@ -382,50 +341,119 @@ function Files({ files, onOpen }: { files: Report["files"]; onOpen: (name: strin
   );
 }
 
-/** Reads a report, then shows it. */
-export function ReportScreen(props: { id: string; onBack: () => void; onAgain: (report: Report) => void }) {
+/** Reads a scan and what the engine says about it, then shows them. */
+export function ReportScreen(props: {
+  id: string;
+  onBack: () => void;
+  onDecided: () => void;
+  onAgain: (report: Report) => void;
+  onResume: (report: Report) => Promise<void>;
+}) {
   const backend = useBackend();
   const { id } = props;
+  /** A previous scan of the target, and the one to compare with. By default the last scan, and the one before */
+  const [version, setVersion] = useState<string>();
+  const [against, setAgainst] = useState<string>();
   const [report, setReport] = useState<Report | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
+  const [known, setKnown] = useState<Examination | null>(null);
+  const [knownFailure, setKnownFailure] = useState<string | null>(null);
 
   useEffect(() => {
     let current = true;
-    backend.readReport(id).then(
+    backend.readReport(id, version).then(
       (result) => current && setReport(result),
       (error) => current && setFailure(message(error)),
     );
     return () => {
       current = false;
     };
-  }, [backend, id]);
+  }, [backend, id, version]);
 
-  if (report) return <ReportView report={report} onBack={props.onBack} onAgain={() => props.onAgain(report)} />;
+  useEffect(() => {
+    let current = true;
+    backend.examine(id, version, against).then(
+      (result) => current && setKnown(result),
+      (error) => current && setKnownFailure(message(error)),
+    );
+    return () => {
+      current = false;
+    };
+  }, [backend, id, version, against]);
+
+  const show = (next?: string) => {
+    setVersion(next);
+    setAgainst(undefined);
+    setReport(null);
+    setFailure(null);
+    setKnown(null);
+    setKnownFailure(null);
+  };
+
+  if (report)
+    return (
+      <ReportView
+        key={version ?? ""}
+        report={report}
+        known={known}
+        knownFailure={knownFailure}
+        version={version}
+        onVersion={show}
+        onAgainst={setAgainst}
+        onDecide={async (finding, state, note) => {
+          const against = known?.changes?.against;
+          setKnown(await backend.decide(id, { key: finding.key, state, note, version, against }));
+          props.onDecided();
+        }}
+        onBack={props.onBack}
+        onAgain={() => props.onAgain(report)}
+        onResume={() => props.onResume(report)}
+      />
+    );
   return (
     <div className="page">
       <Header above={<BackButton onClick={props.onBack} />} title={<span className="mono">{id}</span>} />
-      {failure ? <Notice kind="error">{failure}</Notice> : <p className="empty">Reading the report…</p>}
+      {failure ? (
+        <Notice
+          kind="error"
+          action={
+            version && (
+              <button className="button small" onClick={() => show()}>
+                Back to the last scan
+              </button>
+            )
+          }
+        >
+          {failure}
+        </Notice>
+      ) : (
+        <p className="empty">Reading the report…</p>
+      )}
     </div>
   );
 }
 
-const BackButton = ({ onClick }: { onClick: () => void }) => (
-  <button className="link back" onClick={onClick}>
-    <ChevronLeft size={15} aria-hidden="true" /> Results
-  </button>
-);
-
 const score = (report: Report, name: string) => report.hosts[name]?.risk?.score ?? 0;
 
-export function ReportView(props: { report: Report; onBack: () => void; onAgain: () => void }) {
-  const { report } = props;
+export function ReportView(props: {
+  report: Report;
+  /** Null until the engine has answered */
+  known: Examination | null;
+  knownFailure: string | null;
+  /** Set for a previous scan */
+  version?: string;
+  onVersion: (version?: string) => void;
+  onAgainst: (version: string) => void;
+  onDecide: (finding: Finding, state: Decision, note: string) => Promise<void>;
+  onBack: () => void;
+  onAgain: () => void;
+  onResume: () => Promise<void>;
+}) {
+  const { report, known, version } = props;
   const backend = useBackend();
   const [failure, setFailure] = useState<string | null>(null);
-  const open = (file?: string) => {
-    setFailure(null);
-    backend.openItem(report.id, file).catch((error) => setFailure(message(error)));
-  };
-  const pdf = report.files.find((file) => /^[^/]+\.pdf$/i.test(file.name));
+  const [viewing, setViewing] = useState<string | null>(null);
+  const [preparing, setPreparing] = useState(false);
   const names = Object.keys(report.hosts);
   // Start with what matters most
   const [selected, setSelected] = useState(() =>
@@ -433,7 +461,45 @@ export function ReportView(props: { report: Report; onBack: () => void; onAgain:
   );
   const [tab, setTab] = useState<Tab>(names.length > 0 ? "overview" : "files");
   const host: HostReport = report.hosts[selected] ?? {};
+  const has = (name: string) => report.files.some((file) => file.name === name);
+  const byAi = names.length === 0 && has("ai_scan/ai_report.pdf");
+  /** The engine can write the PDF of the last scan from its report.json */
+  const canPrepare = !version && !byAi && !report.error && has("report.json");
+  const pdf = byAi ? "ai_scan/ai_report.pdf" : has("report.pdf") || canPrepare ? "report.pdf" : null;
 
+  const open = (name: string) => {
+    setFailure(null);
+    setViewing(name);
+  };
+  const openPdf = async () => {
+    setFailure(null);
+    if (canPrepare) {
+      setPreparing(true);
+      try {
+        await backend.preparePdf(report.id);
+      } catch (error) {
+        setFailure(message(error));
+        // An older PDF is better than none
+        if (!has("report.pdf")) return setPreparing(false);
+      }
+      setPreparing(false);
+    }
+    setViewing(pdf);
+  };
+
+  if (viewing)
+    return (
+      <FileViewer
+        id={report.id}
+        version={version}
+        name={viewing}
+        title={report.target}
+        warning={failure}
+        onClose={() => setViewing(null)}
+      />
+    );
+
+  const findings = known?.findings.filter((finding) => finding.host === selected) ?? [];
   return (
     <div className="page">
       <Header
@@ -442,7 +508,7 @@ export function ReportView(props: { report: Report; onBack: () => void; onAgain:
         detail={
           <>
             {report.client && <span>{report.client}</span>}
-            <span>{date(report.generatedAt)}</span>
+            <span>{dateTime(report.generatedAt)}</span>
             <span>{plural(names.length, "host")}</span>
           </>
         }
@@ -451,20 +517,60 @@ export function ReportView(props: { report: Report; onBack: () => void; onAgain:
             <button className="button" onClick={props.onAgain}>
               Scan again
             </button>
-            <button className="button" onClick={() => open()}>
+            <button
+              className="button"
+              onClick={() => {
+                setFailure(null);
+                backend.openItem(report.id).catch((error) => setFailure(message(error)));
+              }}
+            >
               Open folder
             </button>
-            <button className="button primary" disabled={!pdf} onClick={() => open(pdf?.name)}>
-              Open PDF
+            <button className="button primary" disabled={!pdf || preparing} title={pdf ? undefined : "This scan has no PDF"} onClick={() => void openPdf()}>
+              {preparing ? "Preparing…" : "PDF report"}
             </button>
           </>
         }
       />
+      {version && (
+        <Notice
+          kind="info"
+          action={
+            <button className="button small" onClick={() => props.onVersion()}>
+              Back to the last scan
+            </button>
+          }
+        >
+          This is a previous scan, kept in an archive.
+        </Notice>
+      )}
       {failure && <Notice kind="error">{failure}</Notice>}
       {report.error && <Notice kind="error">{report.error} The other files of the scan are listed below.</Notice>}
+      {names.length > 0 && props.knownFailure && (
+        <Notice kind="error">The findings cannot be shown. {props.knownFailure}</Notice>
+      )}
+      {known?.problem && <Notice kind="warning">{known.problem}</Notice>}
       {report.ai && <Notice kind="info">An AI drove this scan. Its report is in the files, under ai_scan/.</Notice>}
       {report.partial && (
-        <Notice kind="warning">This scan was stopped before the end. Only finished hosts are listed.</Notice>
+        <Notice
+          kind="warning"
+          action={
+            !version && report.remaining != null && (
+              <button
+                className="button small"
+                onClick={() => {
+                  setFailure(null);
+                  props.onResume().catch((error) => setFailure(message(error)));
+                }}
+              >
+                Finish the scan
+              </button>
+            )
+          }
+        >
+          This scan was stopped before the end.{" "}
+          {report.remaining ? `${names.length} of ${plural(names.length + report.remaining, "host")} are finished.` : "Only finished hosts are listed."}
+        </Notice>
       )}
       <Tabs
         label="Report sections"
@@ -472,14 +578,15 @@ export function ReportView(props: { report: Report; onBack: () => void; onAgain:
         onChange={setTab}
         tabs={[
           { id: "overview", label: "Overview" },
-          { id: "vulnerabilities", label: "Vulnerabilities", count: collectFindings(host).length },
+          { id: "vulnerabilities", label: "Vulnerabilities", count: known ? findings.filter(toHandle).length : undefined },
           { id: "web", label: "Web", count: siteMap(host).length },
           ...(report.scope ? [{ id: "scope" as const, label: "Scope" }] : []),
+          { id: "history", label: "History", count: known?.scans.length },
           { id: "files", label: "Files", count: report.files.length },
         ]}
       />
       <div className="live">
-        {names.length > 1 && tab !== "files" && tab !== "scope" && (
+        {names.length > 1 && ["overview", "vulnerabilities", "web"].includes(tab) && (
           <ul className="host-list" aria-label="Hosts">
             {names.map((name) => {
               const risk = report.hosts[name].risk;
@@ -496,12 +603,29 @@ export function ReportView(props: { report: Report; onBack: () => void; onAgain:
         )}
         <div className="scroll" role="tabpanel">
           {tab === "overview" && <Overview host={host} />}
-          {tab === "vulnerabilities" && <Vulnerabilities host={host} />}
+          {tab === "vulnerabilities" &&
+            (known ? (
+              <Findings key={selected} findings={findings} known={known} onDecide={props.onDecide} />
+            ) : (
+              <p className="empty">{props.knownFailure ? "Nothing to show." : "Reading the findings…"}</p>
+            ))}
           {tab === "web" && <Web key={selected} host={host} onOpen={open} />}
           {tab === "scope" && report.scope && <ScopeView scope={report.scope} />}
+          {tab === "history" &&
+            (known ? (
+              <History known={known} version={version} onVersion={props.onVersion} onAgainst={props.onAgainst} />
+            ) : (
+              <p className="empty">{props.knownFailure ? "Nothing to show." : "Reading the previous scans…"}</p>
+            ))}
           {tab === "files" && <Files files={report.files} onOpen={open} />}
         </div>
       </div>
     </div>
   );
 }
+
+const BackButton = ({ onClick }: { onClick: () => void }) => (
+  <button className="link back" onClick={onClick}>
+    <ChevronLeft size={15} aria-hidden="true" /> Results
+  </button>
+);

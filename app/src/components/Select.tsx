@@ -15,6 +15,8 @@ export function Select<T extends string>(props: {
   options: SelectOption<T>[];
   onChange: (value: T) => void;
   disabled?: boolean;
+  /** Without a <label> for the id */
+  label?: string;
 }) {
   const { options } = props;
   const listId = useId();
@@ -103,6 +105,7 @@ export function Select<T extends string>(props: {
         id={props.id}
         type="button"
         role="combobox"
+        aria-label={props.label}
         className="select"
         aria-haspopup="listbox"
         aria-expanded={open}

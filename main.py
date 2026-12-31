@@ -5,6 +5,7 @@ from core import ai_providers
 from core.orchestrator import run_audit
 from core.nmap_scan import NMAP_MODES, resolve_nmap_mode_from_env, split_custom_args
 from core.logger import setup_logging
+from core.scan_prep import interrupted, keep_previous
 from core.engine import EngineBusy, scan_lock
 from core.scope import read_file, summary
 from core.stop import stop_on_ctrl_c
@@ -69,7 +70,29 @@ def build_parser():
                    help="Targets, accounts, technologies, exclusions and forbidden tests: a text file with one title "
                         "per part (see the README), or a JSON file")
     p.add_argument("--output-dir", help="Custom output directory", default=None)
+    p.add_argument("--resume", action="store_true",
+                   help="Finish the interrupted scan of --output-dir: only its missing hosts, with the options it had")
     return p
+
+
+# What is about this run, not about what the scan looks for
+_NOT_RESUMED = {"target", "threads", "scope", "output_dir", "resume", "shodan_key", "json", "full"}
+
+
+def _resume(parser, args) -> dict:
+    """Give the options of the interrupted scan to this one, so that all its hosts are checked in the same way."""
+    if not args.output_dir:
+        parser.error("--resume needs --output-dir")
+    try:
+        report = interrupted(Path(args.output_dir), args.target)
+    except ValueError as e:
+        raise SystemExit(str(e))
+    for name, value in report["resume"]["options"].items():
+        if hasattr(args, name) and name not in _NOT_RESUMED:
+            setattr(args, name, value)
+    args.full = False
+    return report
+
 
 def _check_nmap(parser, args):
     """Turn --full and --nmap-args into a mode, or stop with a message."""
@@ -96,18 +119,22 @@ def ai_enabled() -> bool:
 def main(cli_args=None):
     parser = build_parser()
     args = parser.parse_args(cli_args)
-    _check_nmap(parser, args)
     with scan_lock():
-        return _run(args)
+        before = _resume(parser, args) if args.resume else None
+        _check_nmap(parser, args)
+        return _run(args, before)
 
 
-def _run(args):
+def _run(args, before=None):
+    """before: the report of the interrupted scan to finish."""
     # First: a scope that cannot be read must stop everything
     try:
         scope = read_file(args.scope) if args.scope else None
     except (OSError, ValueError) as e:
         raise SystemExit(f"The scope cannot be used: {e}")
 
+    if args.output_dir and not before:
+        keep_previous(Path(args.output_dir), args.target, Path(__file__).resolve().parent / "results")
     log = setup_logging(args.target, args.output_dir)
     log.info("Starting audit for target: %s", args.target)
     if scope:
@@ -115,7 +142,7 @@ def _run(args):
 
     # ── AI configuration (from .env / environment) ────────────────────────
     enable_ai_env = os.environ.get("ENABLE_AI", "false").strip().lower()
-    enable_ai = enable_ai_env in ("true", "1", "yes")
+    enable_ai = enable_ai_env in ("true", "1", "yes") and not before  # only a standard scan can be finished
     ai_provider = ai_providers.active()
     ai_api_key = ai_providers.key_of(ai_provider)
     ai_report_language = os.environ.get("AI_REPORT_LANGUAGE", "english").strip() or "english"
@@ -171,6 +198,9 @@ def _run(args):
         ai_model=ai_providers.model_of(ai_provider),
         ai_report_language=ai_report_language,
         scope=scope,
+        before=before,
+        options={**{name: value for name, value in vars(args).items() if name not in _NOT_RESUMED},
+                 "nmap_mode": nmap_mode, "nmap_args": nmap_custom_args if nmap_mode == "custom" else None},
     )
 
     log.info("")

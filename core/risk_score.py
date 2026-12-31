@@ -1,5 +1,7 @@
 import re
 
+from core.findings import LIKELY, epss
+
 def extract_version(version_raw):
     if not version_raw:
         return None
@@ -73,6 +75,11 @@ def compute_risk_score(sub_report: dict):
     elif high:
         score += 15
         reasons.append(f"{high} HIGH CVEs (max CVSS={max_cvss})")
+    # Those of a known version only: the others may not concern this host
+    attacked = [v.get("id") for v in cves if v.get("confirmed") is not False and (v.get("exploited_in_wild") or (epss(v) or 0) >= LIKELY)]
+    if attacked:
+        score += 20
+        reasons.append(f"{len(attacked)} CVE{'s' * (len(attacked) > 1)} used or likely to be used in attacks: {', '.join(map(str, attacked[:3]))}")
 
     # =========================
     # 4) WAF (per service, not global)

@@ -1,11 +1,13 @@
 //! Reads what the engine wrote in results/. Never writes there.
+//! The previous scans of a target are ZIP files in its backup/ folder (see core/history.py), read without extracting them.
 
 use serde::Serialize;
 use serde_json::{Map, Value};
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Read};
 use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, UNIX_EPOCH};
 use std::{fs, io, thread};
+use zip::ZipArchive;
 
 /// Fields of a host the interface shows. The others (raw outputs) can weigh megabytes.
 const HOST_FIELDS: [&str; 22] = [
@@ -49,6 +51,9 @@ const DETAIL_FIELDS: [&str; 12] = [
 ];
 const MAX_TEXT: usize = 600;
 const MAX_FILES: usize = 5000;
+const MAX_REPORT: u64 = 300 << 20;
+/// A file shown in the app is held in memory.
+const MAX_SHOWN: u64 = 150 << 20;
 
 /// Files that show their content and cannot run anything. Others are only shown in their folder.
 const SAFE_TO_OPEN: [&str; 14] =
@@ -71,6 +76,8 @@ pub struct Report {
     /// ISO date from the report, or milliseconds from the folder.
     pub generated_at: Value,
     pub partial: bool,
+    /// Hosts that an interrupted scan still has to analyse. None when it cannot be finished.
+    pub remaining: Option<usize>,
     /// The scan was driven by an AI: it has its own report instead of hosts.
     pub ai: bool,
     pub error: Option<String>,
@@ -103,13 +110,80 @@ pub fn list(results: &Path) -> Listing {
     listing
 }
 
-pub fn read(results: &Path, id: &str) -> Result<Report, String> {
+/// The last scan of a target, or a previous one: `version` is the name of its archive.
+pub fn read(results: &Path, id: &str, version: Option<&str>) -> Result<Report, String> {
     let folder = resolve(results, id, None)?;
     let client = id.split_once('/').map(|(client, _)| client.to_string());
-    let mut report = load(results, id, client, true);
-    collect_files(&folder, "", &mut report.files);
+    let mut report = match version {
+        None => {
+            let mut report = load(results, id, client, true);
+            collect_files(&folder, "", &mut report.files);
+            // Shown as scans, not as files
+            report.files.retain(|file| !file.name.starts_with("backup/"));
+            report
+        }
+        Some(version) => {
+            let mut archive = open_archive(results, id, version)?;
+            let text = match read_entry(&mut archive, "report.json", MAX_REPORT) {
+                Ok(text) => Ok(text),
+                Err(None) => Err(ErrorKind::NotFound.into()),
+                Err(Some(problem)) => Err(io::Error::other(problem)),
+            };
+            let mut report = parse(text, &folder, id, client, true);
+            report.ai = version.starts_with("ai_");
+            report.remaining = None;
+            for index in 0..archive.len().min(MAX_FILES) {
+                let Ok(entry) = archive.by_index_raw(index) else { continue };
+                if let (true, Ok(name)) = (entry.is_file(), entry.name()) {
+                    report.files.push(File { name: name.into_owned(), size: entry.size() });
+                }
+            }
+            report
+        }
+    };
     report.files.sort_by_key(|file| (!file.name.starts_with("report."), file.name.contains('/'), file.name.clone()));
     Ok(report)
+}
+
+/// The content of a file of a scan, to show it in the app.
+pub fn read_file(results: &Path, id: &str, file: &str, version: Option<&str>) -> Result<Vec<u8>, String> {
+    let too_large = || format!("{file} is too large to be shown here.");
+    if let Some(version) = version {
+        let mut archive = open_archive(results, id, version)?;
+        return read_entry(&mut archive, file, MAX_SHOWN)
+            .map_err(|problem| problem.unwrap_or_else(|| "This file is not in the archive.".into()));
+    }
+    let path = resolve(results, id, Some(file))?;
+    let size = fs::metadata(&path).map_err(|e| format!("{file} cannot be read: {e}"))?.len();
+    if size > MAX_SHOWN {
+        return Err(too_large());
+    }
+    read_shared(&path).map_err(|e| format!("{file} cannot be read: {e}"))
+}
+
+fn open_archive(results: &Path, id: &str, version: &str) -> Result<ZipArchive<fs::File>, String> {
+    if version.contains(['/', '\\']) || !version.ends_with(".zip") {
+        return Err(format!("Invalid scan: {version}"));
+    }
+    let path = resolve(results, id, Some(&format!("backup/{version}")))?;
+    let file = fs::File::open(path).map_err(|e| format!("This scan cannot be read: {e}"))?;
+    ZipArchive::new(file).map_err(|_| "The archive of this scan is damaged and cannot be read.".into())
+}
+
+/// Err(None) when the archive has no such file.
+fn read_entry(archive: &mut ZipArchive<fs::File>, name: &str, limit: u64) -> Result<Vec<u8>, Option<String>> {
+    let entry = match archive.by_name(name) {
+        Ok(entry) => entry,
+        Err(zip::result::ZipError::FileNotFound) => return Err(None),
+        Err(e) => return Err(Some(format!("{name} cannot be read: {e}"))),
+    };
+    let mut content = Vec::new();
+    // The size that an archive announces can be wrong
+    entry.take(limit + 1).read_to_end(&mut content).map_err(|e| Some(format!("{name} cannot be read: {e}")))?;
+    if content.len() as u64 > limit {
+        return Err(Some(format!("{name} is too large to be shown here.")));
+    }
+    Ok(content)
 }
 
 /// Turn a scan id, and a file of this scan, into a path that is guaranteed to be inside results/.
@@ -155,7 +229,14 @@ fn is_scan(folder: &Path) -> bool {
 
 fn load(results: &Path, id: &str, client: Option<String>, details: bool) -> Report {
     let folder = results.join(id);
-    let (mut data, error) = match read_shared(&folder.join("report.json")) {
+    let mut report = parse(read_shared(&folder.join("report.json")), &folder, id, client, details);
+    report.ai = folder.join("ai_scan").is_dir();
+    report
+}
+
+/// `text`: what report.json holds, in the folder or in an archive.
+fn parse(text: io::Result<Vec<u8>>, folder: &Path, id: &str, client: Option<String>, details: bool) -> Report {
+    let (mut data, error) = match text {
         Ok(text) => match serde_json::from_slice(&text) {
             Ok(Value::Object(data)) => (data, None),
             _ => (Map::new(), Some("report.json is damaged and cannot be read.".to_string())),
@@ -170,8 +251,10 @@ fn load(results: &Path, id: &str, client: Option<String>, details: bool) -> Repo
         .or_else(|| fs::read_to_string(folder.join("target.txt")).ok().map(|text| text.trim().to_string()))
         .filter(|target| !target.is_empty())
         .unwrap_or_else(|| id.rsplit('/').next().unwrap_or(id).to_string());
-    let generated_at = data.remove("generated_at").filter(Value::is_string).unwrap_or_else(|| modified(&folder));
-    let hosts = match data.remove("subdomains") {
+    let generated_at = data.remove("generated_at").filter(Value::is_string).unwrap_or_else(|| modified(folder));
+    let partial = data.get("partial") == Some(&Value::Bool(true));
+    let planned = data.get("resume").filter(|_| partial).and_then(|resume| resume["hosts"].as_array()).map(Vec::len);
+    let hosts: Map<String, Value> = match data.remove("subdomains") {
         Some(Value::Object(hosts)) => hosts.into_iter().map(|(name, host)| (name, slim(host, details))).collect(),
         _ => Map::new(),
     };
@@ -181,8 +264,9 @@ fn load(results: &Path, id: &str, client: Option<String>, details: bool) -> Repo
         client,
         target,
         generated_at,
-        partial: data.get("partial") == Some(&Value::Bool(true)),
-        ai: folder.join("ai_scan").is_dir(),
+        partial,
+        remaining: planned.map(|count| count.saturating_sub(hosts.len())),
+        ai: false,
         error,
         hosts,
         scope,
@@ -282,6 +366,9 @@ mod tests {
         let root = dir.path();
         write(root, "acme/192.168.1.0_24/report.json", report("192.168.1.0/24", json!({ "192.168.1.1": {} })));
         write(root, "acme/broken/report.json", "{ \"input_target\": ");
+        let resume = json!({ "hosts": ["a", "b", "c"], "options": {} });
+        let stopped = json!({ "partial": true, "subdomains": { "a": {} }, "resume": resume });
+        write(root, "acme/interrupted/report.json", stopped.to_string());
         write(root, "acme/ai/ai_scan/ai_report.md", "# Report");
         write(root, "acme/stopped/target.txt", "stopped.example\n");
         write(root, "legacy.example_20260101-101010/report.json", report("legacy.example", json!({})));
@@ -290,7 +377,9 @@ mod tests {
         let listing = list(root);
         assert_eq!(listing.clients, ["acme", "empty-client"]);
         let by_id = |id: &str| listing.reports.iter().find(|r| r.id == id).unwrap_or_else(|| panic!("{id} is missing"));
-        assert_eq!(listing.reports.len(), 5);
+        assert_eq!(listing.reports.len(), 6);
+        assert_eq!(by_id("acme/interrupted").remaining, Some(2));
+        assert_eq!(by_id("acme/192.168.1.0_24").remaining, None);
         assert_eq!(by_id("acme/192.168.1.0_24").target, "192.168.1.0/24");
         assert_eq!(by_id("acme/192.168.1.0_24").hosts.len(), 1);
         assert!(by_id("acme/broken").error.is_some());
@@ -309,7 +398,7 @@ mod tests {
             "shodan": { "192.0.2.1": { "vulns": ["CVE-2020-1"], "banners": ["x"] } },
         });
         write(dir.path(), "a/b/report.json", report("b", json!({ "h": host, "odd": null })));
-        let report = read(dir.path(), "a/b").unwrap();
+        let report = read(dir.path(), "a/b", None).unwrap();
         let host = &report.hosts["h"];
         assert_eq!(host["pages"], json!([{ "url": "x" }]));
         assert!(host.get("nmap_raw").is_none());
@@ -320,7 +409,7 @@ mod tests {
         assert_eq!(report.hosts["odd"], json!({}));
         assert!(report.scope.is_null());
         write(dir.path(), "a/c/report.json", json!({ "subdomains": {}, "scope": { "targets": ["x"] } }).to_string());
-        assert_eq!(read(dir.path(), "a/c").unwrap().scope, json!({ "targets": ["x"] }));
+        assert_eq!(read(dir.path(), "a/c", None).unwrap().scope, json!({ "targets": ["x"] }));
     }
 
     #[test]
@@ -329,10 +418,41 @@ mod tests {
         for name in ["nmap/a.txt", "report.pdf", "report.json", "report.json.tmp", "a.txt"] {
             write(dir.path(), &format!("a/b/{name}"), "12345");
         }
-        let files = read(dir.path(), "a/b").unwrap().files;
+        write(dir.path(), "a/b/backup/b_20260101-101010.zip", "");
+        let files = read(dir.path(), "a/b", None).unwrap().files;
         let names: Vec<_> = files.iter().map(|file| file.name.as_str()).collect();
         assert_eq!(names, ["report.json", "report.pdf", "a.txt", "nmap/a.txt"]);
         assert_eq!(files[0].size, 5);
+    }
+
+    #[test]
+    fn reads_a_previous_scan_from_its_archive() {
+        let dir = tempfile::tempdir().unwrap();
+        write(dir.path(), "a/b/report.json", report("now.example", json!({})));
+        write(dir.path(), "a/b/backup/broken.zip", "PK broken");
+        write(dir.path(), "a/b/backup/notes.txt", "x");
+        write(dir.path(), "a/secret.zip", "x");
+        let path = dir.path().join("a/b/backup/ai_b_20260101-101010.zip");
+        let mut made = zip::ZipWriter::new(fs::File::create(path).unwrap());
+        for (name, content) in [
+            ("report.json", report("before.example", json!({ "h": { "risk": { "score": 1 } } }))),
+            ("nmap/a.txt", "é".into()),
+        ] {
+            made.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            io::Write::write_all(&mut made, content.as_bytes()).unwrap();
+        }
+        made.finish().unwrap();
+
+        let version = Some("ai_b_20260101-101010.zip");
+        let old = read(dir.path(), "a/b", version).unwrap();
+        assert_eq!((old.target.as_str(), old.hosts.len(), old.ai), ("before.example", 1, true));
+        assert_eq!(old.files.iter().map(|f| f.name.as_str()).collect::<Vec<_>>(), ["report.json", "nmap/a.txt"]);
+        assert_eq!(read_file(dir.path(), "a/b", "nmap/a.txt", version).unwrap(), "é".as_bytes());
+        assert!(read_file(dir.path(), "a/b", "report.json", None).unwrap().starts_with(b"{"));
+        assert!(read_file(dir.path(), "a/b", "none.txt", version).is_err());
+        for wrong in ["broken.zip", "none.zip", "notes.txt", "../../secret.zip", "..\\..\\secret.zip", ""] {
+            assert!(read(dir.path(), "a/b", Some(wrong)).is_err(), "{wrong}");
+        }
     }
 
     #[test]

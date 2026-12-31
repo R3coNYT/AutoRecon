@@ -73,6 +73,11 @@ def set_env_values(env_file: Path, values: dict):
     os.replace(temporary, env_file)
 
 
+def report_language() -> str:
+    env = _parse(ENV_FILE.read_text(encoding="utf-8-sig")) if ENV_FILE.exists() else {}
+    return env.get("AI_REPORT_LANGUAGE", "").strip().lower() or "english"
+
+
 # ── Settings of the app ───────────────────────────────────────────────────────
 
 def read_settings() -> dict:
@@ -91,7 +96,7 @@ def read_settings() -> dict:
         "aiProvider": ai_providers.active(env).id,
         **{f"{provider.id}Key": bool(ai_providers.key_of(provider, env)) for provider in PROVIDERS},
         **{f"{provider.id}Model": ai_providers.model_of(provider, env) for provider in PROVIDERS},
-        "language": env.get("AI_REPORT_LANGUAGE", "").strip().lower() or "english",
+        "language": report_language(),
         "name": name_file.read_text(encoding="utf-8-sig").strip() if name_file.exists() else "",
         "images": {kind: _preview(kind) for kind in IMAGES},
     }

@@ -1,9 +1,8 @@
 import { Search } from "lucide-react";
 import { useState } from "react";
 import { Header, Notice, RiskTag } from "../components/ui";
-import { collectFindings } from "../lib/findings";
 import { date } from "../lib/format";
-import type { Report, Risk } from "../lib/types";
+import type { FindingCounts, Report, Risk } from "../lib/types";
 
 function summary(report: Report) {
   const hosts = Object.values(report.hosts);
@@ -15,15 +14,19 @@ function summary(report: Report) {
     risk,
     hosts: hosts.length,
     ports: hosts.reduce((sum, host) => sum + (host.nmap_structured?.open_ports?.length ?? 0), 0),
-    findings: hosts.reduce((sum, host) => sum + collectFindings(host).length, 0),
   };
 }
+
+const total = (counts: FindingCounts[string] | undefined) =>
+  counts ? Object.values(counts).reduce((sum, count) => sum + count, 0) : <span className="muted">–</span>;
 
 const time = (report: Report) => new Date(report.generatedAt ?? 0).getTime() || 0;
 
 export function Results(props: {
   reports: Report[];
   failure: string | null;
+  /** Null while the engine counts them, or when it cannot */
+  counts: FindingCounts | null;
   onOpen: (id: string) => void;
   onNew: () => void;
 }) {
@@ -97,7 +100,7 @@ export function Results(props: {
                         <td>{info.risk && <RiskTag {...info.risk} />}</td>
                         <td className="num">{info.hosts}</td>
                         <td className="num">{info.ports}</td>
-                        <td className="num">{info.findings}</td>
+                        <td className="num">{total(props.counts?.[report.id])}</td>
                         <td>{date(report.generatedAt)}</td>
                       </tr>
                     );

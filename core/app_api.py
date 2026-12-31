@@ -88,6 +88,54 @@ def attach_map(request) -> list:
     return list_maps()
 
 
+def _scan_folder(request):
+    """results/<client>/<target>, or results/<scan> for a scan made without the menu."""
+    results = (ROOT / "results").resolve()
+    parts = str(request["id"]).split("/")
+    folder = results.joinpath(*parts).resolve()
+    if len(parts) > 2 or folder == results or not folder.is_relative_to(results) or not folder.is_dir():
+        raise ValueError("This scan no longer exists.")
+    return folder
+
+
+def findings(request) -> dict:
+    from core import review
+    return review.examine(_scan_folder(request), request.get("version"), request.get("against"))
+
+
+def decide(request) -> dict:
+    from core import review
+    review.decide(_scan_folder(request), request["key"], request["state"], request.get("note", ""), request.get("version"))
+    return findings(request)
+
+
+def count_findings(_request) -> dict:
+    """Findings that need attention in the last scan of each target: {id: {severity: count}}. Unreadable reports are left out."""
+    from collections import Counter
+
+    from core import history, review
+    counts, results = {}, ROOT / "results"
+    for pattern in ("*/report.json", "*/*/report.json"):
+        for file in results.glob(pattern):
+            folder = file.parent
+            try:
+                try:
+                    saved = review.decisions(folder)
+                except ValueError:
+                    saved = {}  # the report itself says that they cannot be read
+                counts[folder.relative_to(results).as_posix()] = Counter(
+                    f["severity"] for f in review.reviewed(history.read(folder), saved) if review.to_handle(f))
+            except (ValueError, KeyError, AttributeError, TypeError):
+                continue
+    return counts
+
+
+def report_pdf(request):
+    """Bring report.pdf up to date with the decisions, or make it."""
+    from core import review
+    review.refresh_pdf(_scan_folder(request))
+
+
 def _settings(name):
     def call(request):
         from core import settings
@@ -123,6 +171,7 @@ ACTIONS = {
     "scopes": _scope("list"), "saveScope": _scope("save"), "parseScope": _scope("parse"),
     "settings": _settings("read"), "saveSettings": _settings("save"), "setImage": _settings("image"),
     "models": _settings("models"),
+    "findings": findings, "decide": decide, "countFindings": count_findings, "reportPdf": report_pdf,
     "tools": list_tools, "plugins": list_plugins, "maps": list_maps, "attachMap": attach_map,
 }
 

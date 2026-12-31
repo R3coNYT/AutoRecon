@@ -55,8 +55,11 @@ def validate_request(request: dict) -> dict:
     options = request.get("options", {})
     if not isinstance(options, dict):
         raise ValueError("Invalid options.")
+    client = safe_name(str(request.get("client", "")).strip())
+    if request.get("resume"):
+        return _resumed(client, target)
     return {
-        "client": safe_name(str(request.get("client", "")).strip()),
+        "client": client,
         "target": target,
         "nmapMode": mode,
         "nmapArgs": nmap_args,
@@ -64,16 +67,33 @@ def validate_request(request: dict) -> dict:
     }
 
 
+def _resumed(client: str, target: str) -> dict:
+    """The request of an interrupted scan, as its report tells it."""
+    from core.scan_prep import interrupted, safe_name
+    options = interrupted(RESULTS_DIR / client / safe_name(target), target)["resume"]["options"]
+    return {
+        "client": client,
+        "target": target,
+        "nmapMode": options.get("nmap_mode") or "auto",
+        "nmapArgs": options.get("nmap_args") or "",
+        "options": {**{check.key: not options.get(check.switch.lstrip("-").replace("-", "_")) for check in CHECKS},
+                    "pdf": bool(options.get("pdf"))},
+        "resume": True,
+    }
+
+
 def _cli_args(request: dict, output_dir: Path, scope_file: Path = None) -> list:
     """Same values as the CLI menu."""
     args = ["-t", request["target"], "--threads", "16", "--crawl-depth", "2", "--max-pages", "150",
             "--output-dir", str(output_dir)]
+    if scope_file:
+        args += ["--scope", str(scope_file)]
+    if request.get("resume"):
+        return [*args, "--resume"]
     options = request["options"]
     args += [check.switch for check in CHECKS if not options.get(check.key, True)]
     if options.get("pdf", True):
         args.append("--pdf")
-    if scope_file:
-        args += ["--scope", str(scope_file)]
     return args
 
 
@@ -174,12 +194,12 @@ class Channel:
                 pass
 
 
-_passwords = set()  # of the accounts of the scope
+_passwords = set()  # of the accounts of the scope, with their cookies and tokens
 
 
 def redact(text: str) -> str:
     keys = [os.environ.get(name, "").strip() for name in SECRETS]
-    for secret in [*(key for key in keys if len(key) >= 8), *(password for password in _passwords if len(password) >= 5)]:
+    for secret in [*(key for key in keys if len(key) >= 8), *sorted(_passwords, key=len, reverse=True)]:
         text = text.replace(secret, "***")
     return text
 
@@ -279,20 +299,21 @@ class Outcome:
 def _scan(request: dict, channel: Channel, stopper: Stopper, prepare) -> dict:
     from core import events, scope
     from core.engine import scan_lock
-    from core.scan_prep import prepare_output_dir
+    from core.scan_prep import prepare_output_dir, safe_name
 
     request = validate_request(request)
     # Before anything else: a scope that cannot be read stops the scan
     limits = scope.load(request["client"], request["target"])
-    _passwords.update(account["password"] for account in (limits or {}).get("credentials", []))
+    _passwords.update(scope.secrets_of(limits))
     with scan_lock():
         import main as cli  # loads the .env
         if prepare:
             prepare()
         _set_nmap_mode(request)
-        output_dir = prepare_output_dir(RESULTS_DIR / request["client"], request["target"])
+        client = RESULTS_DIR / request["client"]
+        output_dir = client / safe_name(request["target"]) if request.get("resume") else prepare_output_dir(client, request["target"])
         stopper.output_dir = output_dir
-        ai = cli.ai_enabled()
+        ai = cli.ai_enabled() and not request.get("resume")
         channel.send({"type": "started", "request": request, "outputDir": str(output_dir), "ai": ai})
         outcome = Outcome(channel)
         events.subscribe(outcome.receive)

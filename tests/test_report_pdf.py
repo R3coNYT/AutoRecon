@@ -5,7 +5,7 @@ import re
 import pytest
 from pypdf import PdfReader
 
-from core import findings, report_pdf
+from core import advice, findings, report_pdf
 
 
 @pytest.fixture(autouse=True)
@@ -121,7 +121,8 @@ def test_findings_are_sorted_and_unique():
     found = findings.collect({**HOST, "sqli_findings": HOST["sqli_findings"] * 2})
     ranks = [findings.SEVERITIES.index(f["severity"]) for f in found]
     assert ranks == sorted(ranks) and sum(f["category"] == "SQL injection" for f in found) == 1
-    assert {f["category"] for f in found} <= set(findings.ADVICE)
+    assert {f["category"] for f in found} <= set(advice.CATEGORIES)
+    assert len({f["key"] for f in found}) == len(found)
     unsure = next(f for f in found if f["title"] == "1 known vulnerability in the detected software")
     assert (unsure["severity"], unsure["confirmed"]) == ("medium", False)
 

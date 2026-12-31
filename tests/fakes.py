@@ -1,6 +1,7 @@
 """Stand-ins for the scan tools and the network. No test may reach a real target."""
 import core.form_analyzer
 import core.orchestrator as orchestrator
+import core.site_watch
 import core.utils_timer
 
 NMAP_TEXT = """Nmap scan report for {host}
@@ -52,6 +53,7 @@ def install(patch):
     patch(orchestrator, "discover_hosts", lambda ranges: ["192.0.2.1", "192.0.2.2"])
     patch(orchestrator, "run_sublist3r", sublist3r)
     patch(orchestrator, "nmap_service_scan", nmap)
+    patch(core.site_watch, "answers", lambda url, timeout: True)
     # The result must not depend on what this computer has
     patch(core.utils_timer, "missing_tool", lambda step: None)
     patch(core.form_analyzer, "detect_login_forms", lambda *a, **k: [])
